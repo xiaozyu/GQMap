@@ -485,7 +485,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v197</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v198</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -2544,6 +2544,7 @@
       });
       logsSnap = {}; Object.keys(monthLogs).forEach(k => { logsSnap[k] = JSON.stringify(monthLogs[k]); });
       localStorage.setItem('tpc_month_logs', JSON.stringify(monthLogs));
+      try { window.syLogsAutoSoon && window.syLogsAutoSoon(); } catch (e) {}
     }
     window.logsBakList = () => { try { return JSON.parse(localStorage.getItem('tpc_logs_bak') || '[]').reverse(); } catch (e) { return []; } };
     window.logsBakPanel = () => {
@@ -5140,6 +5141,7 @@
     // 設定：把 Firebase 網頁應用程式的設定貼到下面 GQ_FB（apiKey、authDomain、projectId、appId）。沒設定時整個功能不啟動。
     const GQ_FB = { apiKey: "AIzaSyBSiGZK9yOoFGFbB23T_LFqp3DNzz5IctM", authDomain: "gqmap-c139a.firebaseapp.com", projectId: "gqmap-c139a", appId: "1:26899660674:web:ddb58c2ad05d015e17d99b" };
     const SY = { team: '', by: '', on: false, st: '未加入', fb: null, unsub: null, date: '', sig: new Map(), timer: 0, lastErr: '' };
+    try { SY.adm = localStorage.getItem('tpc_adm') === '1'; } catch (e) {}   // v198：開通狀態記在這支手機，重開 App 不會消失（再連點 5 下才關閉）
     const syGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
     const syPutLS = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
     SY.team = syGet('tpc_sy_team', ''); SY.by = syGet('tpc_sy_by', '');
@@ -5363,6 +5365,71 @@
       persistLogs(); saveTasks(); renderTasks(true); try { renderCalendar(); } catch (e) {}
       await gqAlert(`⬇ 已合併 ${add} 件工單（${days} 天）`);
     }
+    // ===== v198 月紀錄自動同步 =====
+    // 開通人員：月紀錄一有變動（或開 App 時）就自動上傳，只傳有變的月份
+    // 所有人：監聽班上的備份，有新的就自動合併（只加不刪；開通人員在歷史標點刪掉的點，大家這邊也跟著拿掉；今天的工單另外即時同步，不動）
+    let syLgT = 0, syLgBusy = false, syLgWatch = false;
+    const syLgHash = (str) => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + str.length.toString(36); };
+    window.syLogsAutoSoon = (ms) => { if (!SY.adm || !SY.team) return; clearTimeout(syLgT); syLgT = setTimeout(syLogsAutoUp, ms == null ? 15000 : ms); };
+    async function syLogsAutoUp() {
+      if (!SY.adm || !SY.team || syLgBusy) return; syLgBusy = true;
+      try {
+        const all = Object.assign({}, monthLogs); if (tasks.length) all[activeDate] = tasks;
+        const months = {}; Object.keys(all).forEach(d => { const m = d.slice(0, 7); (months[m] = months[m] || {})[d] = all[d]; });
+        const dead = Array.from(histDelGet()); dead.forEach(k => { const m = k.slice(0, 7); if (!months[m]) months[m] = {}; });
+        let sent = {}; try { sent = JSON.parse(localStorage.getItem('tpc_logs_up_' + SY.team) || '{}'); } catch (e) {}
+        const fb = await syLoad(); let n = 0;
+        for (const m of Object.keys(months).sort()) {
+          const d = JSON.stringify(months[m]); if (d.length > 900000) continue;
+          const del = JSON.stringify(dead.filter(k => k.slice(0, 7) === m)), h = syLgHash(d + '#' + del + '#' + (SY.by || ''));
+          if (sent[m] === h) continue;                                 // 這個月沒變 → 不傳
+          const cnt = Object.values(months[m]).reduce((a, x) => a + (x || []).length, 0);
+          await fb.set(`teams/${SY.team}/logs`, syLogKey() + '__' + m, { d, del, by: SY.by || '', m, n: cnt, ts: Date.now() });
+          sent[m] = h; n++;
+        }
+        try { localStorage.setItem('tpc_logs_up_' + SY.team, JSON.stringify(sent)); } catch (e) {}
+      } catch (e) { console.warn('logs auto up', e); }
+      syLgBusy = false;
+    }
+    function syLogsMergeDocs(docs) {                                   // 自動合併（不問）：回傳新增件數
+      const key = (t) => t.id || (t.code + '|' + t.note), key2 = (t) => (t.code || '') + '|' + (t.note || ''), today = getLocalDateKey();
+      const local = histDelGet(); let add = 0, rm = 0, touched = false;
+      docs.forEach(x => {
+        let mo = {}, del = []; try { mo = JSON.parse(x.data.d) || {}; del = JSON.parse(x.data.del || '[]'); } catch (e) { return; }
+        const dead = new Set(del);
+        if (dead.size) Object.keys(monthLogs).forEach(date => {          // 開通人員刪掉的 → 這邊也拿掉（今天的不動）
+          if (date === today || date === activeDate) return;
+          const cur = monthLogs[date], keep = cur.filter(t => !dead.has(histTKey(date, t)) && !dead.has(histTKey2(date, t)));
+          if (keep.length !== cur.length) { rm += cur.length - keep.length; touched = true; if (keep.length) monthLogs[date] = keep; else delete monthLogs[date]; }
+        });
+        del.forEach(k => local.add(k));
+        Object.keys(mo).forEach(date => {
+          if (date === today || date === activeDate) return;             // 今天／正在看的那天交給工單即時同步
+          const cur = monthLogs[date] || [], h1 = new Set(cur.map(key)), h2 = new Set(cur.map(key2));
+          const more = (mo[date] || []).filter(t => t && !h1.has(key(t)) && !h2.has(key2(t)) && !local.has(histTKey(date, t)) && !local.has(histTKey2(date, t)));
+          if (!more.length) return;
+          add += more.length; touched = true; monthLogs[date] = [...cur, ...clone(more)];
+        });
+      });
+      if (touched) { histDelPut(local); persistLogs(); try { renderCalendar(); } catch (e) {} if (histLayer) { toggleHistPts(); toggleHistPts(); } }
+      return { add, rm };
+    }
+    async function syLogsWatch() {
+      if (syLgWatch || !SY.team) return; syLgWatch = true;
+      try {
+        const fb = await syLoad(), team = SY.team;
+        fb.watch(`teams/${team}/logs`, (ch, err) => {
+          if (err || !ch) { syLgWatch = false; return; }
+          if (team !== SY.team) return;
+          const docs = ch.filter(c => !c.local && c.type !== 'removed' && c.data);   // 自己另一台設備傳的也要合併（手機、電腦都會跟上）
+          if (!docs.length) return;
+          const r = syLogsMergeDocs(docs);
+          if (r.add || r.rm) { const d = document.createElement('div'); d.textContent = `☁ 月紀錄已同步${r.add ? `，新增 ${r.add} 件` : ''}${r.rm ? `，移除 ${r.rm} 件` : ''}`; d.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:99999;padding:8px 14px;border-radius:10px;background:rgba(14,116,144,.95);color:#fff;font:700 13px sans-serif;pointer-events:none'; document.body.appendChild(d); setTimeout(() => d.remove(), 3000); }
+        });
+      } catch (e) { syLgWatch = false; }
+    }
+    setInterval(() => { try { if (SY.team) { syLogsWatch(); if (SY.adm) syLogsAutoSoon(1000); } } catch (e) {} }, 60000);
+    setTimeout(() => { try { if (SY.team) { syLogsWatch(); if (SY.adm) syLogsAutoSoon(3000); } } catch (e) {} }, 8000);
     const ghSayX = (t) => { const m = document.getElementById('bd-msg'); if (m && BD.on) { m.textContent = t; m.style.display = 'block'; setTimeout(() => { m.style.display = 'none'; }, 1500); } };
 
     // ===== 工單同步：每張工單一個文件 teams/班/days/日期/tasks/{id}，內容 d＝工單 JSON、o＝順序；同班所有人都能新增／修改／刪除／排序（最後寫入者為準）=====
@@ -5665,9 +5732,9 @@
       const tip = (t) => { const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:99999;padding:8px 14px;border-radius:10px;background:rgba(15,23,42,.92);color:#fff;font:700 14px/1.4 sans-serif;pointer-events:none'; document.body.appendChild(d); setTimeout(() => d.remove(), 1400); };
       lab.addEventListener('click', () => {
         clearTimeout(tmr); tmr = setTimeout(() => { n = 0; }, 900); if (++n < 5) return; n = 0;
-        if (!SY.adm) { SY.adm = true; try { BD.oth = null; } catch (e) {} tip('已開通'); return; }
+        if (!SY.adm) { SY.adm = true; try { localStorage.setItem('tpc_adm', '1'); BD.oth = null; } catch (e) {} tip('已開通（這支手機會一直保持）'); try { syLogsAutoSoon(2000); } catch (e) {} return; }
         try { bdSave(); } catch (e) {}
-        syFlush().finally(() => { SY.adm = false; try { BD.oth = null; bdGuard(); } catch (e) {} tip('已關閉'); });   // 先把開通期間的修改上傳（帶 adm 標記，別人才會接受）
+        syFlush().finally(() => { SY.adm = false; try { localStorage.removeItem('tpc_adm'); BD.oth = null; bdGuard(); } catch (e) {} tip('已關閉'); });   // 先把開通期間的修改上傳（帶 adm 標記，別人才會接受）
       });
     })();
     // v167 歷史標點：月曆裡每一天的工單 + 今天的，全部畫成小圓點（同一個桿號合成一點，點開看做過哪幾天）
