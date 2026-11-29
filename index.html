@@ -485,7 +485,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v199</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v200</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -1351,7 +1351,7 @@
           item.overlay.setBounds(computeTileBounds(item.zone, item.x800, item.y500));
         }
       });
-      cadVecRedraw();
+      cadVecRedraw(); cadGridDirty(null);
     }
 
     // 找內框線「中心」（亞像素）。回傳 {x, y, w, h, t}；t = 框線粗細(px)
@@ -1824,13 +1824,15 @@
         btn.classList.add('cad-mode-active');
         calibBox.style.display = 'flex';
         if (map.getZoom() < OV_MIN) map.setZoom(18);
+        cadGridShow(true);
         loadVisibleCadTiles(); cadVecUpdate();
       } else {
         btn.classList.remove('cad-mode-active'); if (window.cadSetBase) window.cadSetBase(100);
         calibBox.style.display = 'none';
         document.getElementById('cad-nudge-pad').style.display = 'none';
-        cadPatchClear();
-        dropAllCadTiles();
+        cadGridShow(false);
+        for (const k of Array.from(loadedCadTiles.keys())) dropCadTile(k);   // v200：向量資料留著（不呼叫 cadVecOff），再開不用重新解析
+        cadPatchClear(); cadOverlayLayer.clearLayers(); lastCadSig = '';
       }
     };
 
@@ -2118,7 +2120,7 @@
           if (bk) {
             const it = { id: t.id, zone: t.zone, x: t.x, y: t.y, fr: rec.fr, groups: bk.groups, grid: bk.grid, cr: null, crKey: '' };
             cadVec.hitN = (cadVec.hitN || 0) + 1;
-            cadVec.tiles.set(t.id, it); cadOv.known.add(t.id); cadOvSaveSoon(); if (!CAD_DESK) cadOvFree(it); return it;
+            cadVec.tiles.set(t.id, it); cadOv.known.add(t.id); cadOvSaveSoon(); if (!CAD_DESK) cadOvFree(it); cadGridDirtyId(t.id); return it;
           }
         } catch (e) { console.warn('cadVec cache', t.id, e); }
         const buf = await loadPdfBuffer(t.id);
@@ -2133,7 +2135,7 @@
           const bk = await cadVecBucket(v.groups, fr);                   // 先分格（用到 t/c），再壓縮存檔（存完會放掉 t/c）
           cadVecSave(vk, fr, v.n, cadVecPack(v.groups));               // 背景存，不等它
           const it = { id: t.id, zone: t.zone, x: t.x, y: t.y, fr, groups: bk.groups, grid: bk.grid, cr: null, crKey: '' };
-          cadVec.tiles.set(t.id, it); cadOv.known.add(t.id); cadOvSaveSoon(); if (!CAD_DESK) cadOvFree(it); return it;
+          cadVec.tiles.set(t.id, it); cadOv.known.add(t.id); cadOvSaveSoon(); if (!CAD_DESK) cadOvFree(it); cadGridDirtyId(t.id); return it;
         } catch (e) { console.warn('cadVec parse', t.id, e); cadVecFailed = true; return null; }
         finally { try { pdf && pdf.destroy(); } catch (e) {} }
       })();
@@ -2171,7 +2173,7 @@
     function cadOvAdd(id, img) {
       const old = cadOv.items.get(id); if (old) { cadOv.px -= old.img.width * old.img.height; try { old.img.close && old.img.close(); } catch (e) {} cadOv.items.delete(id); }
       cadOv.items.set(id, { id, zone: id[0], x: parseInt(id.slice(1, 3), 10), y: parseInt(id.slice(3, 5), 10), img, cr: null, crKey: '' });
-      cadOv.px += img.width * img.height;
+      cadOv.px += img.width * img.height; cadGridDirtyId(id);
       while (cadOv.px > CAD_OV_PX && cadOv.items.size > 1) {   // 超過記憶體預算 → 丟最舊的
         const k = cadOv.items.keys().next().value, it = cadOv.items.get(k); cadOv.px -= it.img.width * it.img.height;
         try { it.img.close && it.img.close(); } catch (e) {} cadOv.items.delete(k);
@@ -2270,6 +2272,7 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     function cadVecEnsureCanvas() {
+      return null;                                // v200：不再用整片大畫布，改用 cadGrid 圖磚（下面）
       if (cadVec.canvas) return cadVec.canvas;
       const c = document.createElement('canvas');
       c.className = 'leaflet-zoom-animated'; c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;';
@@ -2401,7 +2404,107 @@
     function cadVecOff() {
       if (cadVec.canvas) { cadVec.canvas.style.display = 'none'; cadVec.drawn = null; }
       cadVec.tiles.clear(); cadOv.items.forEach(it => { try { it.img.close && it.img.close(); } catch (e) {} }); cadOv.items.clear(); cadOv.px = 0; cadOv.gen++;
+      cadGridDirty(null);
     }
+
+    // ===== v200 圖資改用「圖磚」顯示：跟底圖、AED、超商圖層同一套機制 =====
+    // 以前：整個畫面一張大畫布，縮放時只能用 CSS 硬撐、停下來整片重畫（會消失、會卡）
+    // 現在：切成 256×256 小磚交給 Leaflet 管 → 縮放時舊磚放大撐著、新磚畫好淡入；每幀最多畫 8ms，手指永遠不被卡住
+    try { map.createPane('cadPane'); const cp = map.getPane('cadPane'); cp.style.zIndex = 390; cp.style.pointerEvents = 'none'; } catch (e) {}
+    const cadQ = { list: [], raf: 0 };
+    function cadTileMercBox(c) { const s = 2 * CAD_ORG / Math.pow(2, c.z); return { minX: c.x * s - CAD_ORG, maxX: (c.x + 1) * s - CAD_ORG, maxY: CAD_ORG - c.y * s, minY: CAD_ORG - (c.y + 1) * s }; }
+    function cadPaintGridTile(cv) {
+      const c = cv._c, dpr = cv._dpr, W = cv.width, ctx = cv.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, W);
+      if (!isCadOverlayEnabled || cadVecFailed) { cv._stale = true; return; }
+      cv._stale = false;
+      const k = 256 * Math.pow(2, c.z) / (2 * CAD_ORG), ox = c.x * 256, oy = c.y * 256, okey = cadOffset.dx + ',' + cadOffset.dy;
+      const P = (q) => [((q.x + CAD_ORG) * k - ox) * dpr, ((CAD_ORG - q.y) * k - oy) * dpr];
+      ctx.lineJoin = 'round'; ctx.lineCap = 'butt'; ctx.strokeStyle = '#000'; ctx.fillStyle = '#000'; ctx.globalAlpha = 0.9;
+      if (c.z < MIN_CAD_ZOOM) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; for (const it of cadOv.items.values()) cadOvPaint(ctx, it, P, W, W, okey); return; }
+      if (cadOv.items.size) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low'; for (const it of cadOv.items.values()) if (!cadVec.tiles.has(it.id)) cadOvPaint(ctx, it, P, W, W, okey); }   // 還沒解析好的先用糊的縮圖墊著
+      for (const it of cadVec.tiles.values()) {
+        if (it.crKey !== okey) { it.cr = tileCornersMerc(it.zone, it.x, it.y, true); it.crKey = okey; }
+        cadVecPaintTile(ctx, it, P, W, W, 0.9 * dpr, 6 * dpr);
+      }
+    }
+    function cadQPush(cv, done) {
+      if (done) cv._done = done;
+      if (!cv._q) { cv._q = true; cadQ.list.push(cv); }
+      if (!cadQ.raf) cadQ.raf = requestAnimationFrame(cadQRun);
+    }
+    function cadQRun() {
+      cadQ.raf = 0;
+      const t0 = performance.now();
+      if (cadQ.list.length > 1) {                 // 離畫面中心近的先畫
+        const z = map.getZoom(), ctr = map.project(map.getCenter(), Math.round(z)).divideBy(256);
+        cadQ.list.sort((a, b) => Math.hypot(a._c.x + 0.5 - ctr.x, a._c.y + 0.5 - ctr.y) - Math.hypot(b._c.x + 0.5 - ctr.x, b._c.y + 0.5 - ctr.y));
+      }
+      while (cadQ.list.length && performance.now() - t0 < 8) {
+        const cv = cadQ.list.shift(); cv._q = false;
+        try { cadPaintGridTile(cv); } catch (e) { console.warn('cadGrid', e); }
+        const d = cv._done; cv._done = null; if (d) d(null, cv);
+      }
+      if (cadQ.list.length) cadQ.raf = requestAnimationFrame(cadQRun);
+    }
+    const CadGrid = L.GridLayer.extend({
+      createTile(c, done) {
+        const cv = document.createElement('canvas'), dpr = Math.min(window.devicePixelRatio || 1, CAD_DESK ? 2.5 : 2);
+        cv.width = cv.height = Math.round(256 * dpr); cv._c = { x: c.x, y: c.y, z: c.z }; cv._dpr = dpr;
+        cadQPush(cv, done); return cv;
+      }
+    });
+    const cadGrid = new CadGrid({ pane: 'cadPane', minZoom: OV_MIN, maxZoom: 25, updateWhenIdle: false, updateWhenZooming: false, keepBuffer: 2, updateInterval: 120 });
+    function cadGridDirty(box) {                  // 重畫跟 box（墨卡托公尺）重疊的圖磚；box=null → 全部
+      if (!cadGrid._map) return;
+      for (const key in cadGrid._tiles) {
+        const t = cadGrid._tiles[key], b = cadTileMercBox(t.coords);
+        if (!box || (b.maxX >= box.minX && b.minX <= box.maxX && b.maxY >= box.minY && b.minY <= box.maxY)) cadQPush(t.el);
+      }
+    }
+    function cadGridDirtyId(id) {
+      try {
+        const cr = tileCornersMerc(id[0], parseInt(id.slice(1, 3), 10), parseInt(id.slice(3, 5), 10), true);
+        cadGridDirty({ minX: Math.min(cr.nw.x, cr.sw.x) - 5, maxX: Math.max(cr.ne.x, cr.se.x) + 5, minY: Math.min(cr.sw.y, cr.se.y) - 5, maxY: Math.max(cr.nw.y, cr.ne.y) + 5 });
+      } catch (e) {}
+    }
+    function cadGridShow(on) {
+      const pane = map.getPane('cadPane'); if (!pane) return;
+      if (on) {
+        pane.style.display = '';
+        if (!cadGrid._map) cadGrid.addTo(map);
+        else for (const key in cadGrid._tiles) { const el = cadGrid._tiles[key].el; if (el._stale) cadQPush(el); }   // 關著時移動過的磚才補畫，其他原封不動 → 一按就出現
+      } else pane.style.display = 'none';
+    }
+    // 背景預熱：今天工單用到的圖幅，先在背景解析存起來 → 到現場打開圖資不用等
+    const cadWarm = { t: 0, on: false };
+    function cadWarmSoon(ms) { clearTimeout(cadWarm.t); cadWarm.t = setTimeout(cadWarmRun, ms == null ? 4000 : ms); }
+    async function cadWarmRun() {
+      if (cadWarm.on || cadVecFailed) return; cadWarm.on = true;
+      const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+      try {
+        const ids = Array.from(new Set((tasks || []).map(t => String((t && t.code) || '').toUpperCase().slice(0, 5)).filter(s => /^[A-Z]\d{4}$/.test(s) && BASE_COORDS[s[0]])));
+        for (const id of ids) {
+          if (cadVec.tiles.has(id) || cadVec.loading.has(id)) continue;
+          let rec = null; try { rec = await idbGet('tiles', 'vec1|' + id + '|' + CAD_CACHE_TAG); } catch (e) {}
+          if (rec && rec.v === 1) continue;                       // 已經解析過
+          await cadVecLoad({ id, zone: id[0], x: parseInt(id.slice(1, 3), 10), y: parseInt(id.slice(3, 5), 10) });
+          // 預熱只為了存快取：不在畫面附近的就從記憶體放掉
+          const it = cadVec.tiles.get(id);
+          if (it) {
+            let near = false;
+            if (isCadOverlayEnabled && map.getZoom() >= MIN_CAD_ZOOM) {
+              const v = cadViewMerc(), cr = tileCornersMerc(it.zone, it.x, it.y, true), pad = 300;
+              near = Math.max(cr.ne.x, cr.se.x) >= v.minX - pad && Math.min(cr.nw.x, cr.sw.x) <= v.maxX + pad && Math.max(cr.nw.y, cr.ne.y) >= v.minY - pad && Math.min(cr.sw.y, cr.se.y) <= v.maxY + pad;
+            }
+            if (!near) cadVec.tiles.delete(id);
+          }
+          await sleep(400);                                       // 讓手機喘口氣
+        }
+      } catch (e) { console.warn('cadWarm', e); }
+      finally { cadWarm.on = false; }
+    }
+    cadWarmSoon(6000);
     map.on('move', () => {                      // 滑動中：只要還在已畫好的範圍內就什麼都不做（畫布由系統搬移）
       if (!isCadOverlayEnabled || !cadVec.canvas || cadVecFailed) return;
       const d = cadVec.drawn;
@@ -2621,6 +2724,7 @@
 
     // 任何異動都會呼叫：自動存到「目前這一天」，不會碰到其他天
     function saveTasks() {
+      try { cadWarmSoon(); } catch (e) {}
       gqEnsureIds(tasks);
       localStorage.setItem('tpc_tasks', JSON.stringify(tasks));
       localStorage.setItem('tpc_active_date', activeDate);
