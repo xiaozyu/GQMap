@@ -485,7 +485,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v201</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v202</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -1260,7 +1260,6 @@
 
     let isCadOverlayEnabled = false;
     const loadedCadTiles = new Map();
-    const loadingCadSet = new Set();
 
     // 圖資幾何在 v2 重寫（精準 800×500 + 旋轉修正），舊的手動校準值不再適用，歸零一次
     try { if (localStorage.getItem('tpc_cad_geom_v') !== '2') { localStorage.setItem('tpc_cad_offset_m', '{"dx":0,"dy":0}'); localStorage.setItem('tpc_cad_geom_v', '2'); } } catch (e) {}
@@ -1325,25 +1324,6 @@
       return [[a.lat, a.lng], [b.lat, b.lng]];
     }
 
-    // 把「剛好 800×500 公尺」的裁切圖，依 TWD67 方格角度重新投影到 Mercator 正向畫布
-    function warpCropToMercator(src, zone, x800, y500) {
-      const c = tileCornersMerc(zone, x800, y500, false);
-      const bb = bboxOfCorners(c);
-      const W = src.width, H = src.height;
-      const s = Math.hypot(c.ne.x - c.nw.x, c.ne.y - c.nw.y) / W;       // 每像素多少 Mercator 公尺
-      const outW = Math.ceil((bb.maxX - bb.minX) / s), outH = Math.ceil((bb.maxY - bb.minY) / s);
-      const out = document.createElement('canvas');
-      out.width = outW; out.height = outH;
-      const o = out.getContext('2d');
-      o.imageSmoothingEnabled = true; o.imageSmoothingQuality = 'high';
-      o.setTransform(
-        (c.ne.x - c.nw.x) / (W * s), -(c.ne.y - c.nw.y) / (W * s),
-        (c.sw.x - c.nw.x) / (H * s), -(c.sw.y - c.nw.y) / (H * s),
-        (c.nw.x - bb.minX) / s,      (bb.maxY - c.nw.y) / s
-      );
-      o.drawImage(src, 0, 0);
-      return out;
-    }
 
     function refreshAllCadTileBounds() {
       loadedCadTiles.forEach((item) => {
@@ -1351,7 +1331,7 @@
           item.overlay.setBounds(computeTileBounds(item.zone, item.x800, item.y500));
         }
       });
-      cadVecRedraw(); cadGridDirty(null);
+      cadGridDirty(null);
     }
 
     // 找內框線「中心」（亞像素）。回傳 {x, y, w, h, t}；t = 框線粗細(px)
@@ -1398,41 +1378,6 @@
       return { x: left.c, y: top.c, w, h, t, v: 2 };
     }
 
-    // 裁切後：白色→透明、線條→黑色(軟邊)；再把「只有框線沒有圖」的邊緣擦掉，圖與圖之間就不會有多餘的線
-    function cleanCropCanvas(cv, frameT) {
-      const W = cv.width, H = cv.height;
-      const ctx = cv.getContext('2d', { willReadFrequently: true });
-      const img = ctx.getImageData(0, 0, W, H), d = img.data;
-      const A = new Uint8Array(W * H);
-      for (let i = 0, k = 0; i < d.length; i += 4, k++) {
-        const m = Math.min(d[i], d[i+1], d[i+2]);
-        const a = m >= 222 ? 0 : (m <= 150 ? 255 : Math.round((222 - m) * 255 / 72));
-        A[k] = a;
-      }
-      const t = Math.max(2, Math.ceil(frameT / 2) + 1);       // 框線有一半在裁切範圍內
-      const inside = Math.min(W, H) > 4 * t ? t + 1 : 0;
-      const kill = new Uint8Array(W * H);
-      const dark = (x, y) => x >= 0 && y >= 0 && x < W && y < H && A[y * W + x] > 60;
-      if (inside) {
-        for (let y = 0; y < H; y++) for (let u = 0; u < t; u++) {
-          // 左、右邊：往內看一格，沒有連到圖面線條 → 純框線，擦掉
-          if (A[y * W + u] && !(dark(inside, y - 1) || dark(inside, y) || dark(inside, y + 1))) kill[y * W + u] = 1;
-          const xr = W - 1 - u;
-          if (A[y * W + xr] && !(dark(W - 1 - inside, y - 1) || dark(W - 1 - inside, y) || dark(W - 1 - inside, y + 1))) kill[y * W + xr] = 1;
-        }
-        for (let x = 0; x < W; x++) for (let v = 0; v < t; v++) {
-          if (A[v * W + x] && !(dark(x - 1, inside) || dark(x, inside) || dark(x + 1, inside))) kill[v * W + x] = 1;
-          const yb = H - 1 - v;
-          if (A[yb * W + x] && !(dark(x - 1, H - 1 - inside) || dark(x, H - 1 - inside) || dark(x + 1, H - 1 - inside))) kill[yb * W + x] = 1;
-        }
-      }
-      for (let i = 0, k = 0; i < d.length; i += 4, k++) {
-        d[i] = 0; d[i+1] = 0; d[i+2] = 0;
-        d[i+3] = kill[k] ? 0 : A[k];
-      }
-      ctx.putImageData(img, 0, 0);
-      return cv;
-    }
 
 
     // ==================================================================
@@ -1592,76 +1537,6 @@
     });
     refreshCadStatus();
 
-    async function fetchAndRenderPdfMap(mapId) {
-      const zone = mapId[0];
-      const xStr = mapId.substring(1, 3);
-      const subFolder = `${zone}${xStr}XX`;
-
-      const candidateUrls = [
-        `${PDF_BASE_FOLDER}/${subFolder}/${mapId}.PDF`,
-        `${PDF_BASE_FOLDER}/${subFolder}/${mapId}.pdf`,
-        `${PDF_BASE_FOLDER}/${mapId}.PDF`,
-        `${PDF_BASE_FOLDER}/${mapId}.pdf`
-      ];
-
-      const cacheKey = `${mapId}|${CAD_CACHE_TAG}`;
-      const cached = await idbGet('tiles', cacheKey);
-      if (cached) return cached;                       // 已畫過 → 直接用，不用再解 PDF（Blob）
-      let arrayBuf = (await idbGet('pdfs', mapId)) || null;
-      const srcName = arrayBuf ? '本地' : '雲端';
-      for (const url of (arrayBuf ? [] : candidateUrls)) {
-        try {
-          const resp = await fetch(url);
-          if (resp.ok) {
-            arrayBuf = await resp.arrayBuffer();
-            break;
-          }
-        } catch (e) {}
-      }
-      if (!arrayBuf) throw new Error(`找不到 ${mapId}.PDF`);
-
-      const pdf = await pdfjsLib.getDocument(new Uint8Array(arrayBuf)).promise;
-      const page = await pdf.getPage(1);
-      const S = PDF_RENDER_SCALE;
-      const vp1 = page.getViewport({ scale: 1 });
-
-      // 圖框位置（scale=1 的 PDF 點）：A1 範本直接用；尺寸不同的才用低解析度偵測
-      let fr = null, frMode = '偵測';
-      if (Math.abs(vp1.width - CAD_TPL.pw) < 3 && Math.abs(vp1.height - CAD_TPL.ph) < 3) {
-        fr = CAD_TPL.frame; frMode = '模板';
-      } else {
-        const ds = 1.5, vpd = page.getViewport({ scale: ds });
-        const dc = document.createElement('canvas');
-        dc.width = vpd.width; dc.height = vpd.height;
-        const dctx = dc.getContext('2d', { willReadFrequently: true });
-        await page.render({ canvasContext: dctx, viewport: vpd }).promise;
-        const bx = findInnerGridBox(dctx, vpd.width, vpd.height);
-        dc.width = dc.height = 0;
-        fr = { x: bx.x / ds, y: bx.y / ds, w: bx.w / ds, h: bx.h / ds };
-      }
-
-      // 只畫圖框那一塊（不畫外面的空白與標題欄）：省記憶體、省時間
-      const vp = page.getViewport({ scale: S });
-      const W = Math.round(fr.w * S), H = Math.round(W * 500 / 800);
-      const cropCanvas = document.createElement('canvas');
-      cropCanvas.width = W;
-      cropCanvas.height = H;
-      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
-      await page.render({ canvasContext: cropCtx, viewport: vp, transform: [1, 0, 0, 1, -fr.x * S, -fr.y * S] }).promise;
-      await new Promise(r => setTimeout(r, 0));
-      cleanCropCanvas(cropCanvas, 1);
-      await new Promise(r => setTimeout(r, 0));
-
-      const x800 = parseInt(mapId.substring(1, 3), 10);
-      const y500 = parseInt(mapId.substring(3, 5), 10);
-      const warped = warpCropToMercator(cropCanvas, zone, x800, y500);
-      await new Promise(r => setTimeout(r, 0));
-      const blob = await canvasToBlob(warped);
-      warped.width = warped.height = 0; cropCanvas.width = cropCanvas.height = 0;   // 立刻釋放記憶體
-      try { await idbPut('tiles', cacheKey, blob); } catch (e) {}
-      try { await idbPut('meta', 'dbg|' + mapId, `${srcName} ${Math.round(vp1.width)}x${Math.round(vp1.height)} ${frMode} x${fr.x.toFixed(1)} y${fr.y.toFixed(1)} w${fr.w.toFixed(1)} h${fr.h.toFixed(1)}`); } catch (e) {}
-      return blob;
-    }
 
     // 本地匯入與雲端共用同一套流程：有匯入就用本地 PDF，沒有就從網站抓；之後的裁切、拼接、快取完全一樣
     const CAD_CLOUD_VER = 1;      // 雲端圖資 PDF 有更新時把這個數字 +1，舊快取就會作廢
@@ -1704,10 +1579,6 @@
 
     const MIN_CAD_ZOOM = 17;      // 只在放大到細部時才載圖資（向量）
     const OV_MIN = 13;            // 縮小到這個等級以上，改用「總覽縮圖」代替向量
-    const CAD_BASE_TILES = false;
-    const MAX_CAD_VISIBLE = 4;    // 畫面最多同時用到 4 張（卡在四張交界）
-    const MAX_CAD_KEEP = 6;       // 記憶體最多留 6 張
-    let cadLoadGen = 0;           // 每次畫面移動就 +1，舊的排程自動作廢
     let cadLoadTimer = null;
     let lastCadSig = '';          // 上次處理的圖幅組合；沒變就不重算
     const cadPatch = { layer: null, url: null, b: null, z: 0, timer: 0, gen: 0, busy: false, again: false, noUntil: 0, lastMove: 0, docs: new Map() };   // 「停下來看的地方」高清補丁
@@ -1717,103 +1588,10 @@
       cadLoadTimer = setTimeout(runLoadVisibleCadTiles, 120);
     }
 
-    async function runLoadVisibleCadTiles() {
-      if (!isCadOverlayEnabled) return;
-      if (map.getZoom() < MIN_CAD_ZOOM) { cadVecUpdate(); return; }
-      if (!CAD_BASE_TILES) { cadVecUpdate(); return; }   // v52：不再做點陣圖，改用向量直接畫
-      const gen = ++cadLoadGen;
-
-      // 畫面範圍外多留 60 公尺，換算成圖幅範圍
-      const b = map.getBounds();
-      const sw97 = wgs84ToTWD97(b.getSouth(), b.getWest());
-      const ne97 = wgs84ToTWD97(b.getNorth(), b.getEast());
-      const M = 25;
-      const sw67 = twd97ToTWD67(sw97.x, sw97.y), ne67 = twd97ToTWD67(ne97.x, ne97.y);
-      const minX67 = sw67.x - M, minY67 = sw67.y - M;
-      const maxX67 = ne67.x + M, maxY67 = ne67.y + M;
-
-      const pad2 = (n) => String(Math.max(0, n)).padStart(2, '0');
-      const center = map.getCenter();
-      const cc = coordToPowerCode(center.lat, center.lng);
-      const centerMapId = /^[A-Z]\d{4}/.test(cc) ? cc.substring(0, 5).toUpperCase() : '';
-
-      const cands = [];
-      for (const zone in BASE_COORDS) {                       // 畫面範圍跨到哪一區就算哪一區
-        const [bx, by] = BASE_COORDS[zone];
-        if (maxX67 < bx || minX67 >= bx + 80000 || maxY67 < by || minY67 >= by + 50000) continue;
-        const sx = Math.max(0, Math.floor((minX67 - bx) / 800)), ex = Math.min(99, Math.floor((maxX67 - bx) / 800));
-        const sy = Math.max(0, Math.floor((minY67 - by) / 500)), ey = Math.min(99, Math.floor((maxY67 - by) / 500));
-        for (let x = sx; x <= ex; x++) {
-          for (let y = sy; y <= ey; y++) {
-            const id = `${zone}${pad2(x)}${pad2(y)}`;
-            const bd = computeTileBounds(zone, x, y);
-            const dLat = (bd[0][0] + bd[1][0]) / 2 - center.lat, dLng = (bd[0][1] + bd[1][1]) / 2 - center.lng;
-            cands.push({ id, dist: id === centerMapId ? -1 : dLat * dLat + dLng * dLng });
-          }
-        }
-      }
-      if (centerMapId && !cands.some(c => c.id === centerMapId)) cands.push({ id: centerMapId, dist: -1 });
-      cands.sort((p, q) => p.dist - q.dist);
-      const needed = cands.slice(0, MAX_CAD_VISIBLE).map(c => c.id);   // 中央那張排第一
-      const sig = needed.join(',');
-      if (sig === lastCadSig && needed.every(id => loadedCadTiles.has(id))) return;   // 畫面移動但圖幅沒變 → 不重算
-
-      // 釋放不需要的舊圖（保留需要的）
-      for (const k of Array.from(loadedCadTiles.keys())) {
-        if (loadedCadTiles.size <= MAX_CAD_KEEP - needed.length) break;
-        if (needed.includes(k)) continue;
-        dropCadTile(k);
-      }
-
-      for (const mapId of needed) {
-        if (!isCadOverlayEnabled || gen !== cadLoadGen) return;  // 畫面又動了 → 放棄舊排程
-        await ensureCadTileLoaded(mapId);
-        await new Promise(r => setTimeout(r, 30));               // 讓手機喘口氣，地圖保持可拖動
-      }
-      lastCadSig = sig;
-      cadSchedulePatch();
+    function runLoadVisibleCadTiles() {         // v202：只剩向量模式（舊的點陣圖逐張載入已移除）
+      if (isCadOverlayEnabled) cadVecUpdate();
     }
 
-    async function ensureCadTileLoaded(mapId) {
-      if (!isCadOverlayEnabled || !mapId || mapId.length < 5) return;
-      mapId = mapId.substring(0, 5).toUpperCase();
-      const statusText = document.getElementById('cad-status-text');
-
-      if (loadedCadTiles.has(mapId)) {
-        const existing = loadedCadTiles.get(mapId);
-        if (existing.overlay && !cadOverlayLayer.hasLayer(existing.overlay)) {
-          existing.overlay.addTo(cadOverlayLayer);
-        }
-        return;
-      }
-
-      if (loadingCadSet.has(mapId)) return;
-      loadingCadSet.add(mapId);
-      if (statusText) statusText.innerText = `⏳ 載入圖資 ${mapId}...`;
-
-      try {
-        const blob = await fetchAndRenderPdfMap(mapId);
-        const objUrl = URL.createObjectURL(blob);
-        const zone = mapId[0];
-        const x800 = parseInt(mapId.substring(1, 3), 10);
-        const y500 = parseInt(mapId.substring(3, 5), 10);
-        const bounds = computeTileBounds(zone, x800, y500);
-
-        const overlay = L.imageOverlay(objUrl, bounds, { opacity: cadPatch.layer ? 0 : 0.9, interactive: false }).addTo(cadOverlayLayer);
-
-        while (loadedCadTiles.size >= MAX_CAD_KEEP) dropCadTile(loadedCadTiles.keys().next().value);
-
-        loadedCadTiles.set(mapId, { url: objUrl, zone, x800, y500, overlay });
-        if (statusText) {
-          const activeKeys = Array.from(loadedCadTiles.keys()).filter(k => loadedCadTiles.get(k).overlay);
-          statusText.innerText = `⚡ 已顯示 ${activeKeys.length} 張`;
-        }
-      } catch (err) {
-        loadedCadTiles.set(mapId, { overlay: null });
-      } finally {
-        loadingCadSet.delete(mapId);
-      }
-    }
 
     window.toggleCadOverlayMode = () => {
       isCadOverlayEnabled = !isCadOverlayEnabled;
@@ -1944,7 +1722,7 @@
 
     // ===== v52 向量引擎：把 PDF 的線條讀成向量，直接用 Canvas 畫在螢幕上（任何縮放都是向量清晰度，滑動時整張畫布由系統搬移，不用重畫） =====
     let cadVecFailed = false;                 // 向量解析失敗 → 自動退回 v51 的「重畫畫面範圍」模式
-    const cadVec = { canvas: null, ctx: null, tiles: new Map(), loading: new Map(), none: new Map(), drawn: null, raf: 0, lastEnsure: 0 };
+    const cadVec = { tiles: new Map(), loading: new Map(), none: new Map(), lastEnsure: 0 };
     function cadVecComp(A, B) {               // 先套 B 再套 A
       return [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
     }
@@ -2230,7 +2008,7 @@
     function cadOvSchedule() { clearTimeout(cadOv.timer); cadOv.timer = setTimeout(cadOvUpdate, 140); }
     async function cadOvUpdate() {
       if (!isCadOverlayEnabled || cadVecFailed || map.getZoom() >= MIN_CAD_ZOOM || map.getZoom() < OV_MIN) return;
-      const gen = ++cadOv.gen; cadVecEnsureCanvas();
+      const gen = ++cadOv.gen;
       await cadOvLoadIndex(); if (gen !== cadOv.gen) return;
       const v = cadViewMerc(), w = (v.maxX - v.minX) * 0.15, h = (v.maxY - v.minY) * 0.15;
       const corners = [[v.minX - w, v.minY - h], [v.maxX + w, v.minY - h], [v.minX - w, v.maxY + h], [v.maxX + w, v.maxY + h]].map(([X, Y]) => { const ll = E3857().unproject(L.point(X, Y)), p = wgs84ToTWD97(ll.lat, ll.lng); return twd97ToTWD67(p.x, p.y); });
@@ -2249,14 +2027,13 @@
         const img = await cadOvFromCache(id); if (gen !== cadOv.gen) return;
         if (img) cadOvAdd(id, img); else missing.push(id);
       }
-      cadVecRedraw();
       if (!missing.length || cadOv.pumping) return;     // v201：手機也補做「畫面範圍內」缺的縮圖（近的先做，做過存快取，下次不用再下載）
       cadOv.pumping = true; const st = document.getElementById('cad-status-text'); const todo = missing.slice(0, CAD_OV_MAKE); let n = 0;
       try {
         for (const id of todo) {
           if (!isCadOverlayEnabled || cadVecFailed || map.getZoom() >= MIN_CAD_ZOOM || map.getZoom() < OV_MIN) break;
           if (st) { st.textContent = '⚡ 建立總覽 ' + (++n) + '/' + todo.length; st.style.display = 'inline'; }
-          const cv = await cadOvMake(id); if (cv) { cadOvAdd(id, cv); cadVecRedraw(); }
+          const cv = await cadOvMake(id); if (cv) cadOvAdd(id, cv);
           if (!CAD_DESK) await new Promise(r => setTimeout(r, 150));   // 手機做一張喘一下，拖地圖不卡
         }
       } finally { cadOv.pumping = false; if (st && !cadVec.loading.size) st.style.display = 'none'; }
@@ -2272,14 +2049,6 @@
       ctx.setTransform((qd[1][0] - qd[0][0]) / tw, (qd[1][1] - qd[0][1]) / tw, (qd[3][0] - qd[0][0]) / th, (qd[3][1] - qd[0][1]) / th, qd[0][0], qd[0][1]);
       ctx.drawImage(it.img, 0, 0);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-    }
-    function cadVecEnsureCanvas() {
-      return null;                                // v200：不再用整片大畫布，改用 cadGrid 圖磚（下面）
-      if (cadVec.canvas) return cadVec.canvas;
-      const c = document.createElement('canvas');
-      c.className = 'leaflet-zoom-animated'; c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;';
-      const pane = map.getPane('overlayPane'); pane.insertBefore(c, pane.firstChild);
-      cadVec.canvas = c; cadVec.ctx = c.getContext('2d'); return c;
     }
     // 把一張圖幅的向量畫到 ctx：P = (墨卡托公尺點) → [畫布像素x,y]；lwMin/lwMax = 線寬下限/上限（畫布像素）。畫面與匯出共用。
     function cadVecPaintTile(ctx, it, P, cw, ch, lwMin, lwMax) {
@@ -2324,53 +2093,17 @@
       }
       return got;
     }
-    function cadVecDraw() {
-      cadVec.raf = 0;
-      const c = cadVec.canvas; if (!c) return;
-      const z = map.getZoom();
-      const ovMode = z < MIN_CAD_ZOOM;
-      if (!isCadOverlayEnabled || cadVecFailed || (ovMode && (z < OV_MIN || !cadOv.items.size))) { c.style.display = 'none'; cadVec.drawn = null; return; }
-      c.style.display = '';
-      { const ce = map.getContainer(); if (ce.clientWidth && (ce.clientWidth !== map.getSize().x || ce.clientHeight !== map.getSize().y)) map.invalidateSize({ animate: false }); }   // 尺寸過期保險
-      const sz = map.getSize(), dpr = Math.min(window.devicePixelRatio || 1, CAD_DESK ? 2.5 : 2), padX = Math.round(sz.x * 0.18), padY = Math.round(sz.y * 0.18);
-      const Wc = sz.x + 2 * padX, Hc = sz.y + 2 * padY, pw = Math.round(Wc * dpr), ph = Math.round(Hc * dpr);
-      if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
-      c.style.width = Wc + 'px'; c.style.height = Hc + 'px';
-      L.DomUtil.setPosition(c, map.containerPointToLayerPoint([-padX, -padY]));
-      const pb = map.getPixelBounds().min, ox = pb.x - padX, oy = pb.y - padY, k = 256 * Math.pow(2, z) / (2 * CAD_ORG);
-      const ctx = cadVec.ctx, okey = cadOffset.dx + ',' + cadOffset.dy;
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, pw, ph);
-      ctx.lineJoin = 'round'; ctx.lineCap = 'butt'; ctx.strokeStyle = '#000'; ctx.fillStyle = '#000'; ctx.globalAlpha = 0.9;
-      const P = (q) => [((q.x + CAD_ORG) * k - ox) * dpr, ((CAD_ORG - q.y) * k - oy) * dpr];
-      if (ovMode) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; for (const it of cadOv.items.values()) cadOvPaint(ctx, it, P, pw, ph, okey); }
-      else {
-        // 還沒解析好的圖幅：先用縮圖（糊的）墊著，向量解析完再換成清晰的——走到新區域不會空白
-        if (cadOv.items.size) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low'; for (const it of cadOv.items.values()) if (!cadVec.tiles.has(it.id)) cadOvPaint(ctx, it, P, pw, ph, okey); }
-        for (const it of cadVec.tiles.values()) {
-        if (it.crKey !== okey) { it.cr = tileCornersMerc(it.zone, it.x, it.y, true); it.crKey = okey; }
-        cadVecPaintTile(ctx, it, P, pw, ph, 0.9 * dpr, 6 * dpr);
-        }
-      }
-      cadVec.drawn = { z, ox, oy, Wc, Hc, padX, padY, okey, bnds: L.latLngBounds(map.containerPointToLatLng([-padX, -padY]), map.containerPointToLatLng([sz.x + padX, sz.y + padY])) };
-    }
-    function cadVecInside() {                   // 目前畫面是否已完整畫在現有畫布內（同縮放、同偏移）→ 是的話不必重畫
-      const d = cadVec.drawn; if (!d || Math.abs(map.getZoom() - d.z) > 1e-6 || d.okey !== cadOffset.dx + ',' + cadOffset.dy) return false;
-      const pb = map.getPixelBounds().min, sz = map.getSize(); return pb.x >= d.ox && pb.y >= d.oy && pb.x + sz.x <= d.ox + d.Wc && pb.y + sz.y <= d.oy + d.Hc;
-    }
-    function cadVecRedraw() { if (!cadVec.raf) cadVec.raf = requestAnimationFrame(cadVecDraw); }
-    // 地圖容器大小改變（版面收合、視窗縮放…）→ 讓 Leaflet 重新量尺寸並重畫 CAD；否則 CAD 畫布會停在舊寬度，右半邊跑不出圖
+    // 地圖容器大小改變（版面收合、視窗縮放…）→ 讓 Leaflet 重新量尺寸（圖資圖磚會自己補齊）
     try {
       let rt = 0;
-      new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { map.invalidateSize({ animate: false }); cadVecRedraw(); }, 60); }).observe(document.getElementById('leaflet-map'));
+      new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { map.invalidateSize({ animate: false }); }, 60); }).observe(document.getElementById('leaflet-map'));
     } catch (e) {}
-    function cadVecNow() { if (cadVec.raf) { cancelAnimationFrame(cadVec.raf); cadVec.raf = 0; } cadVecDraw(); }
     function cadVecUpdate() {                   // 載入畫面附近（含鄰圖預載）會用到的圖幅
       if (cadVec.retryCall) cadVec.retryCall = false; else cadVec.retry = 0;
-      if (!isCadOverlayEnabled) { cadVecRedraw(); return; }
+      if (!isCadOverlayEnabled) return;
       if (CAD_DESK && !cadPre.on && !cadPre.fin) setTimeout(cadOvPrebuild, 1500);
-      if (map.getZoom() < MIN_CAD_ZOOM) { if (map.getZoom() >= OV_MIN && !cadVecFailed) { cadVecEnsureCanvas(); cadOvSchedule(); } cadVecRedraw(); return; }
+      if (map.getZoom() < MIN_CAD_ZOOM) { if (map.getZoom() >= OV_MIN && !cadVecFailed) cadOvSchedule(); return; }
       if (cadVecFailed) { cadSchedulePatch(60); return; }
-      cadVecEnsureCanvas();
       // 像「地圖串流」：先處理腳下這張，再處理旁邊的；預載範圍＝畫面外 30%（至少 60 公尺），走近圖幅邊緣才會去載鄰圖
       const v = cadViewMerc(), w = Math.max((v.maxX - v.minX) * (CAD_DESK ? 0.5 : 0.3), 60), h = Math.max((v.maxY - v.minY) * (CAD_DESK ? 0.5 : 0.3), 60);
       const ts = bdTilesFor(v.minX - w, v.maxX + w, v.minY - h, v.maxY + h);
@@ -2380,7 +2113,7 @@
       const need = ts.filter(t => !cadVec.tiles.has(t.id));
       need.forEach(t => {                                     // 解析好之前先把縮圖（若有）讀出來墊底
         if (cadOv.items.has(t.id) || cadWant.has(t.id)) return; cadWant.add(t.id);
-        cadOvFromCache(t.id).then(img => { cadWant.delete(t.id); if (!img) return; if (cadVec.tiles.has(t.id) || cadOv.items.has(t.id)) { try { img.close && img.close(); } catch (e) {} return; } cadOvAdd(t.id, img); cadVecRedraw(); });
+        cadOvFromCache(t.id).then(img => { cadWant.delete(t.id); if (!img) return; if (cadVec.tiles.has(t.id) || cadOv.items.has(t.id)) { try { img.close && img.close(); } catch (e) {} return; } cadOvAdd(t.id, img); });
       });
       const st = document.getElementById('cad-status-text');
       if (need.length && st) { st.textContent = '⚡ 圖資解析中…'; st.style.display = 'inline'; }
@@ -2388,7 +2121,6 @@
         const ids = new Set(ts.map(t => t.id));
         for (const k of Array.from(cadVec.tiles.keys())) { if (cadVec.tiles.size <= (CAD_DESK ? 8 : 4)) break; if (!ids.has(k)) cadVec.tiles.delete(k); }   /* 手機最多留 4 張已解析圖幅 */
         if (st && !cadVec.loading.size) st.style.display = 'none';
-        if (need.length) cadVecRedraw();      // 沒有新圖幅就不必重畫
         if (CAD_DESK) {                    /* 電腦：停下來後若畫面內還有糊的縮圖（沒解析成功），自動重試最多 3 次，直到變清楚 */
           clearTimeout(cadVec.rt);
           cadVec.rt = setTimeout(() => {
@@ -2400,11 +2132,9 @@
         if (cadVecFailed) cadSchedulePatch(60);
       };
       if (!ts.length) { fin(); return; }
-      cadVecLoad(ts[0]).then(() => { if (need.length) cadVecRedraw(); return Promise.all(ts.slice(1).map(cadVecLoad)); }).then(fin);
-      if (need.length || !cadVecInside()) cadVecRedraw();
+      cadVecLoad(ts[0]).then(() => Promise.all(ts.slice(1).map(cadVecLoad))).then(fin);   // 腳下那張先，好了再載旁邊的（每張好了圖磚自己補畫）
     }
     function cadVecOff() {
-      if (cadVec.canvas) { cadVec.canvas.style.display = 'none'; cadVec.drawn = null; }
       cadVec.tiles.clear(); cadOv.items.forEach(it => { try { it.img.close && it.img.close(); } catch (e) {} }); cadOv.items.clear(); cadOv.px = 0; cadOv.gen++;
       cadGridDirty(null);
     }
@@ -2507,38 +2237,12 @@
       finally { cadWarm.on = false; }
     }
     cadWarmSoon(6000);
-    map.on('move', () => {                      // 滑動中：只要還在已畫好的範圍內就什麼都不做（畫布由系統搬移）
-      if (!isCadOverlayEnabled || !cadVec.canvas || cadVecFailed) return;
-      const d = cadVec.drawn;
-      if (d && Math.abs(map.getZoom() - d.z) >= 1e-6) { if (!cadVecScaleOk(d)) cadVecThrottle(); return; }      // 縮放中由 zoom 事件用 CSS 縮放處理；縮太多才節流重畫
-      if (d && Math.abs(map.getZoom() - d.z) < 1e-6) {
-        const pb = map.getPixelBounds().min, sz = map.getSize();
-        if (pb.x >= d.ox && pb.y >= d.oy && pb.x + sz.x <= d.ox + d.Wc && pb.y + sz.y <= d.oy + d.Hc) {
-          const n = Date.now(); if (n - cadVec.lastEnsure > 400) { cadVec.lastEnsure = n; cadVecUpdate(); }
-          return;
-        }
-      }
-      cadVecNow();
+    // 薩爾達式串流：滑動中每 0.4 秒看一次「前方」要不要先載圖幅；停下來（moveend）再確認一次
+    map.on('move', () => {
+      if (!isCadOverlayEnabled || cadVecFailed || map.getZoom() < MIN_CAD_ZOOM) return;
+      const n = Date.now(); if (n - cadVec.lastEnsure > 400) { cadVec.lastEnsure = n; cadVecUpdate(); }
     });
-    map.on('viewreset resize', () => { if (isCadOverlayEnabled && cadVec.canvas) cadVecRedraw(); });
-    // 縮放（雙指／雙擊／按鈕）：圖資畫布不逐格重畫，而是像底圖一樣用 CSS 放大縮小；手停下（zoomend）才重畫成清晰的 → 開著圖資縮放和沒開一樣順
-    let cadVecT = 0;
-    function cadVecThrottle() { const n = performance.now(); if (n - cadVecT > 260) { cadVecT = n; cadVecNow(); } }      // 縮放過程中最多每 0.26 秒完整重畫一次，其餘用 CSS 縮放貼著地圖
-    function cadVecScaleOk(d) { const sc = map.getZoomScale(map.getZoom(), d.z); return sc > 0.4 && sc < 2.6; }
-    map.on('zoom', () => {
-      if (!isCadOverlayEnabled || !cadVec.canvas || cadVecFailed) return;
-      const d = cadVec.drawn;
-      if (d) {
-        try { L.DomUtil.setTransform(cadVec.canvas, map._latLngBoundsToNewLayerBounds(d.bnds, map.getZoom(), map.getCenter()).min, map.getZoomScale(map.getZoom(), d.z)); if (!cadVecScaleOk(d)) cadVecThrottle(); return; } catch (err) {}
-      }
-      cadVecNow();
-    });
-    map.on('zoomend', () => { if (isCadOverlayEnabled && cadVec.canvas && !cadVecFailed && !cadVecInside()) cadVecNow(); });
     map.on('moveend', () => { if (isCadOverlayEnabled) cadVecUpdate(); });
-    map.on('zoomanim', (e) => {
-      const d = cadVec.drawn; if (!d || !cadVec.canvas || !isCadOverlayEnabled) return;
-      try { L.DomUtil.setTransform(cadVec.canvas, map._latLngBoundsToNewLayerBounds(d.bnds, e.zoom, e.center).min, map.getZoomScale(e.zoom, d.z)); } catch (err) { cadVecRedraw(); }
-    });
 
     const _pinIconCache = {};
     function getCasePinIcon(isSelected, isND) {
@@ -6471,7 +6175,7 @@
     };
 
     // 連按兩下：📍清掉查詢圖釘、🚗停止定位並清掉車子標記
-    let lastPinTap = 0, lastCarTap = 0;
+    let lastPinTap = 0;
     window.pinBtnTap = () => {
       const now = Date.now();
       if (now - lastPinTap < 400) {
