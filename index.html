@@ -485,7 +485,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v200</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v201</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -2195,13 +2195,14 @@
     }
     async function cadOvMake(id) {
       const t = { id, zone: id[0], x: parseInt(id.slice(1, 3), 10), y: parseInt(id.slice(3, 5), 10) }, had = cadVec.tiles.has(id);
-      const it = await cadVecLoad(t); if (!it) return null;
+      cadOv.making = id; let it; try { it = await cadVecLoad(t); } finally { cadOv.making = null; } if (!it) return null;
       const cv = cadOvRender(it);
       if (!had) cadVec.tiles.delete(id);                      // 縮圖做完就放掉向量，省記憶體（原本就在畫面上用的不動）
       return cv;
     }
     // 手機：不為了總覽額外下載。使用者放大看過的圖幅（PDF 本來就下載了）順手存一張縮圖，之後縮小就有
     async function cadOvFree(it) {
+      if (cadOv.making === it.id) return;                      // 正在做總覽縮圖的那張，不重複做
       try { if (cadOv.items.has(it.id)) return; const c = await cadOvCache(); if (!c) return; if (await c.match(cadOvUrl(it.id))) return; cadOv.known.add(it.id); cadOvRender(it); } catch (e) {}
     }
     // 電腦：背景預建「所有已匯入圖幅」的縮圖（一張一張慢慢做，不卡操作），做完縮小總覽就是全區、順暢
@@ -2249,13 +2250,14 @@
         if (img) cadOvAdd(id, img); else missing.push(id);
       }
       cadVecRedraw();
-      if (!missing.length || cadOv.pumping || !CAD_DESK) return;     // 手機不為了總覽下載；電腦由背景預建＋這裡補做
+      if (!missing.length || cadOv.pumping) return;     // v201：手機也補做「畫面範圍內」缺的縮圖（近的先做，做過存快取，下次不用再下載）
       cadOv.pumping = true; const st = document.getElementById('cad-status-text'); const todo = missing.slice(0, CAD_OV_MAKE); let n = 0;
       try {
         for (const id of todo) {
           if (!isCadOverlayEnabled || cadVecFailed || map.getZoom() >= MIN_CAD_ZOOM || map.getZoom() < OV_MIN) break;
           if (st) { st.textContent = '⚡ 建立總覽 ' + (++n) + '/' + todo.length; st.style.display = 'inline'; }
           const cv = await cadOvMake(id); if (cv) { cadOvAdd(id, cv); cadVecRedraw(); }
+          if (!CAD_DESK) await new Promise(r => setTimeout(r, 150));   // 手機做一張喘一下，拖地圖不卡
         }
       } finally { cadOv.pumping = false; if (st && !cadVec.loading.size) st.style.display = 'none'; }
       if (isCadOverlayEnabled && map.getZoom() < MIN_CAD_ZOOM && map.getZoom() >= OV_MIN && missing.length > todo.length) cadOvSchedule();   // 還有沒做完的 → 繼續下一批
