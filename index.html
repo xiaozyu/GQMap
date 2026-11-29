@@ -485,7 +485,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v198</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v199</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -1959,17 +1959,16 @@
       function group(fill) {
         const s = Math.hypot(T[0], T[1]) || 1, w = fill ? 0 : Math.round(lw * s * 1000) / 1000, d = dash.map(v => v * s);
         const key = (fill ? 'f' : 's') + w + '|' + d.join(',') + '|' + phase * s;
-        let g = groups.get(key); if (!g) { g = { fill, lw: w, dash: d, phase: phase * s, path: new Path2D(), t: [], c: [] }; groups.set(key, g); } return g;
+        let g = groups.get(key); if (!g) { g = { fill, lw: w, dash: d, phase: phase * s, t: [], c: [] }; groups.set(key, g); } return g;
       }
-      function flush(fill, close) {
-        const g = group(fill), p = g.path, gt = g.t, gc = g.c; let i = 0;   // gt/gc：同一份資料另存成數字陣列，給 v161 的向量快取用
+      function flush(fill, close) {                                    // v199：只記成數字陣列，之後再依位置分格建 Path2D（cadVecBucket）
+        const g = group(fill), gt = g.t, gc = g.c; let i = 0;
         while (i < cur.length) {
-          const t = cur[i++];
-          if (t === 0) { p.moveTo(cur[i], cur[i + 1]); gt.push(0); gc.push(cur[i], cur[i + 1]); i += 2; } else if (t === 1) { p.lineTo(cur[i], cur[i + 1]); gt.push(1); gc.push(cur[i], cur[i + 1]); i += 2; }
-          else if (t === 2) { p.bezierCurveTo(cur[i], cur[i + 1], cur[i + 2], cur[i + 3], cur[i + 4], cur[i + 5]); gt.push(2); gc.push(cur[i], cur[i + 1], cur[i + 2], cur[i + 3], cur[i + 4], cur[i + 5]); i += 6; }
-          else if (t === 3) { p.quadraticCurveTo(cur[i], cur[i + 1], cur[i + 2], cur[i + 3]); gt.push(3); gc.push(cur[i], cur[i + 1], cur[i + 2], cur[i + 3]); i += 4; } else { p.closePath(); gt.push(4); }
+          const t = cur[i++]; gt.push(t);
+          const k = t === 0 || t === 1 ? 2 : t === 2 ? 6 : t === 3 ? 4 : 0;
+          for (let j = 0; j < k; j++) gc.push(cur[i + j]); i += k;
         }
-        if (close) { p.closePath(); gt.push(4); } n++;
+        if (close) gt.push(4); n++;
       }
       function paint(op) {
         if (op === OPS.stroke) flush(false); else if (op === OPS.closeStroke) flush(false, true);
@@ -2045,6 +2044,48 @@
         await idbPut('tiles', vk, { v: 1, fr, n, meta: pk.meta, z, ty, co });
       } catch (e) { console.warn('cadVec save', vk, e); }               // 空間不夠就算了，下次照舊解析 PDF
     }
+    // ===== v199 分格繪製（為了縮放順）=====
+    // 每張圖幅切成 16×10 格（約 50m×50m），每條小線段依位置放進所屬格子；畫的時候只畫畫面看得到的格子＋外圍一格。
+    // 跨越超過一格的長線（實測只佔 1～2%）另外放「大線」一包，永遠都畫。
+    // 例：放大到 19 級時畫面只看得到 20 多格／160 格，畫線工作量少八成以上，重畫一次從幾百毫秒降到幾十毫秒。
+    const CADG_NX = 16, CADG_NY = 10;
+    async function cadVecBucket(src, fr) {
+      const NX = CADG_NX, NY = CADG_NY, cw = fr.w / NX, chh = fr.h / NY, grid = { x0: fr.x, y0: fr.y, cw, ch: chh, nx: NX, ny: NY };
+      const out = []; let yt = performance.now(), ops = 0;
+      for (const g of src) {
+        const t = g.t, c = g.c, cells = new Map(); let big = null, i = 0, ci = 0;
+        while (i < t.length) {
+          const si = i, sci = ci; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          do {
+            const tt = t[i], k = tt === 0 || tt === 1 ? 2 : tt === 2 ? 6 : tt === 3 ? 4 : 0;
+            for (let q = 0; q < k; q += 2) { const x = c[ci + q], y = c[ci + q + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            ci += k; i++;
+          } while (i < t.length && t[i] !== 0);
+          if (!(x1 >= x0)) continue;
+          let p;
+          if (x1 - x0 > cw || y1 - y0 > chh) p = big || (big = new Path2D());
+          else {
+            const gx = Math.min(NX - 1, Math.max(0, Math.floor(((x0 + x1) / 2 - fr.x) / cw))), gy = Math.min(NY - 1, Math.max(0, Math.floor(((y0 + y1) / 2 - fr.y) / chh))), key = gy * NX + gx;
+            p = cells.get(key); if (!p) { p = new Path2D(); cells.set(key, p); }
+          }
+          let j = si, cj = sci;
+          while (j < i) {
+            const tt = t[j++];
+            if (tt === 0) { p.moveTo(c[cj], c[cj + 1]); cj += 2; } else if (tt === 1) { p.lineTo(c[cj], c[cj + 1]); cj += 2; }
+            else if (tt === 2) { p.bezierCurveTo(c[cj], c[cj + 1], c[cj + 2], c[cj + 3], c[cj + 4], c[cj + 5]); cj += 6; }
+            else if (tt === 3) { p.quadraticCurveTo(c[cj], c[cj + 1], c[cj + 2], c[cj + 3]); cj += 4; } else p.closePath();
+          }
+          if ((++ops & 1023) === 0 && performance.now() - yt > 10) { await new Promise(r => setTimeout(r, 0)); yt = performance.now(); }
+        }
+        out.push({ fill: g.fill, lw: g.lw, dash: g.dash, phase: g.phase, big, cells });
+      }
+      return { groups: out, grid };
+    }
+    function cadGrpEach(g, fn, gx0, gx1, gy0, gy1, nx) {                // 走過一組的大線＋範圍內的格子
+      if (g.big) fn(g.big);
+      if (!g.cells.size) return;
+      for (let y = gy0; y <= gy1; y++) for (let x = gx0; x <= gx1; x++) { const p = g.cells.get(y * nx + x); if (p) fn(p); }
+    }
     async function cadVecFromRec(rec) {
       let ty = rec.ty, co = rec.co;
       if (rec.z) {
@@ -2052,25 +2093,18 @@
         if (!ty || !cb) return null;
         co = new Int32Array(cb.buffer, cb.byteOffset, cb.byteLength >> 2);
       }
-      const s = 1 / CADV_Q; let it = 0, ic = 0, x = 0, y = 0, yt = performance.now();
-      const groups = [];
-      for (const m of rec.meta) {
-        const p = new Path2D(), te = it + m.nt;
-        while (it < te) {
-          if ((it & 4095) === 0 && performance.now() - yt > 10) { await new Promise(r => setTimeout(r, 0)); yt = performance.now(); }
-          const t = ty[it++];
-          if (t === 0) { x += co[ic++]; y += co[ic++]; p.moveTo(x * s, y * s); }
-          else if (t === 1) { x += co[ic++]; y += co[ic++]; p.lineTo(x * s, y * s); }
-          else if (t === 2) {
-            x += co[ic++]; y += co[ic++]; const a = x * s, b = y * s; x += co[ic++]; y += co[ic++]; const c = x * s, d = y * s;
-            x += co[ic++]; y += co[ic++]; p.bezierCurveTo(a, b, c, d, x * s, y * s);
-          } else if (t === 3) { x += co[ic++]; y += co[ic++]; const a = x * s, b = y * s; x += co[ic++]; y += co[ic++]; p.quadraticCurveTo(a, b, x * s, y * s); }
-          else p.closePath();
-        }
-        groups.push({ fill: m.fill, lw: m.lw, dash: m.dash, phase: m.phase, path: p });
+      const s = 1 / CADV_Q; let it = 0, ic = 0, x = 0, y = 0;
+      const src = [];
+      for (const m of rec.meta) {                                      // 先還原成絕對座標陣列，再交給分格
+        const t = ty.subarray(it, it + m.nt); let nc = 0;
+        for (let q = 0; q < t.length; q++) { const tt = t[q]; nc += tt === 0 || tt === 1 ? 2 : tt === 2 ? 6 : tt === 3 ? 4 : 0; }
+        if (ic + nc > co.length) return null;
+        const c = new Float32Array(nc);
+        for (let q = 0; q < nc; q += 2) { x += co[ic++]; y += co[ic++]; c[q] = x * s; c[q + 1] = y * s; }
+        it += m.nt; src.push({ fill: m.fill, lw: m.lw, dash: m.dash, phase: m.phase, t, c });
       }
       if (ic !== co.length) return null;                               // 資料對不上（壞掉）→ 改走 PDF
-      return groups;
+      return await cadVecBucket(src, rec.fr);
     }
     async function cadVecLoad(t) {
       const hit = cadVec.tiles.get(t.id); if (hit) { cadVec.tiles.delete(t.id); cadVec.tiles.set(t.id, hit); return hit; }
@@ -2080,9 +2114,9 @@
         const vk = 'vec1|' + t.id + '|' + CAD_CACHE_TAG;              // v161：解析過的向量存在 IndexedDB，下次直接讀，不再經過 pdf.js
         try {
           const rec = await idbGet('tiles', vk);
-          const groups = rec && rec.v === 1 ? await cadVecFromRec(rec) : null;
-          if (groups) {
-            const it = { id: t.id, zone: t.zone, x: t.x, y: t.y, fr: rec.fr, groups, cr: null, crKey: '' };
+          const bk = rec && rec.v === 1 ? await cadVecFromRec(rec) : null;
+          if (bk) {
+            const it = { id: t.id, zone: t.zone, x: t.x, y: t.y, fr: rec.fr, groups: bk.groups, grid: bk.grid, cr: null, crKey: '' };
             cadVec.hitN = (cadVec.hitN || 0) + 1;
             cadVec.tiles.set(t.id, it); cadOv.known.add(t.id); cadOvSaveSoon(); if (!CAD_DESK) cadOvFree(it); return it;
           }
@@ -2096,8 +2130,9 @@
           const fr = await pdfFrameOf(page, vp1), v = await cadVecBuild(await page.getOperatorList(), vp1);
           if (!v.n) throw new Error('no vector paths');
           cadVec.parseN = (cadVec.parseN || 0) + 1;
+          const bk = await cadVecBucket(v.groups, fr);                   // 先分格（用到 t/c），再壓縮存檔（存完會放掉 t/c）
           cadVecSave(vk, fr, v.n, cadVecPack(v.groups));               // 背景存，不等它
-          const it = { id: t.id, zone: t.zone, x: t.x, y: t.y, fr, groups: v.groups, cr: null, crKey: '' };
+          const it = { id: t.id, zone: t.zone, x: t.x, y: t.y, fr, groups: bk.groups, grid: bk.grid, cr: null, crKey: '' };
           cadVec.tiles.set(t.id, it); cadOv.known.add(t.id); cadOvSaveSoon(); if (!CAD_DESK) cadOvFree(it); return it;
         } catch (e) { console.warn('cadVec parse', t.id, e); cadVecFailed = true; return null; }
         finally { try { pdf && pdf.destroy(); } catch (e) {} }
@@ -2151,7 +2186,8 @@
       const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH; const g = cv.getContext('2d');
       g.setTransform(s, 0, 0, s, -it.fr.x * s, -it.fr.y * s); g.beginPath(); g.rect(it.fr.x, it.fr.y, it.fr.w, it.fr.h); g.clip();
       g.lineJoin = 'round'; g.strokeStyle = '#000'; g.fillStyle = '#000'; g.globalAlpha = 0.9;
-      for (const gr of it.groups) { if (gr.fill) { g.fill(gr.path); continue; } g.lineWidth = Math.max(gr.lw, 1 / s); g.stroke(gr.path); }
+      const NX = it.grid.nx, NY = it.grid.ny;
+      for (const gr of it.groups) { if (gr.fill) { cadGrpEach(gr, (p) => g.fill(p), 0, NX - 1, 0, NY - 1, NX); continue; } g.lineWidth = Math.max(gr.lw, 1 / s); cadGrpEach(gr, (p) => g.stroke(p), 0, NX - 1, 0, NY - 1, NX); }
       cadOvCache().then(c => { if (c) cv.toBlob((b) => { try { b && c.put(cadOvUrl(id), new Response(b, { headers: { 'content-type': 'image/png' } })); } catch (e) {} }, 'image/png'); });
       return cv;
     }
@@ -2252,11 +2288,21 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath();
       qd.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.clip();
       ctx.setTransform(a, b, cc, d, e, f); let dashOn = false;
+      // 畫布四角反推回圖紙座標 → 只畫看得到的格子（外圍多一格當保險）
+      const G = it.grid; let gx0 = 0, gx1 = G.nx - 1, gy0 = 0, gy1 = G.ny - 1;
+      { const det = a * d - b * cc;
+        if (Math.abs(det) > 1e-12) {
+          let ux0 = Infinity, uy0 = Infinity, ux1 = -Infinity, uy1 = -Infinity;
+          for (const [X, Y] of [[0, 0], [cw, 0], [0, ch], [cw, ch]]) { const u = (d * (X - e) - cc * (Y - f)) / det, v = (-b * (X - e) + a * (Y - f)) / det; if (u < ux0) ux0 = u; if (u > ux1) ux1 = u; if (v < uy0) uy0 = v; if (v > uy1) uy1 = v; }
+          gx0 = Math.max(0, Math.floor((ux0 - G.x0) / G.cw) - 1); gx1 = Math.min(G.nx - 1, Math.floor((ux1 - G.x0) / G.cw) + 1);
+          gy0 = Math.max(0, Math.floor((uy0 - G.y0) / G.ch) - 1); gy1 = Math.min(G.ny - 1, Math.floor((uy1 - G.y0) / G.ch) + 1);
+        } }
+      const fillF = (p) => ctx.fill(p), strokeF = (p) => ctx.stroke(p);
       for (const g of it.groups) {
-        if (g.fill) { ctx.fill(g.path); continue; }
+        if (g.fill) { cadGrpEach(g, fillF, gx0, gx1, gy0, gy1, G.nx); continue; }
         ctx.lineWidth = Math.min(lwMax, Math.max(lwMin, g.lw * sc)) / sc;
         if (g.dash.length || dashOn) { ctx.setLineDash(g.dash); ctx.lineDashOffset = g.phase; dashOn = g.dash.length > 0; }
-        ctx.stroke(g.path);
+        cadGrpEach(g, strokeF, gx0, gx1, gy0, gy1, G.nx);
       }
       ctx.restore(); return true;
     }
