@@ -293,6 +293,8 @@
       border-radius: 8px !important; white-space: nowrap !important; box-shadow: var(--sh-1) !important; cursor: pointer !important; pointer-events: auto !important;
     }
     .user-loc-label:active { background: #0284c7 !important; color: #fff !important; }
+    .user-loc-label .acc { color: #7dd3fc; font-weight: 700; margin-left: 4px; }
+    .user-loc-label .acc.bad { color: #fb923c; }
     .case-label-large {
       background: rgba(8,13,26,.92) !important; border: 1.5px solid var(--blue-d) !important; color: #fff !important;
       font-size: 12px !important; font-weight: 700 !important; padding: 3px 8px !important; border-radius: 8px !important;
@@ -485,7 +487,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v202</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v203</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -2754,7 +2756,7 @@
           ? (t.approx !== false && !t.manual
               ? '<div class="pop-warn">⚠ 約略位置，導航會用地址文字；可拖曳圖釘校正</div>'
               : '<div class="pop-hint">位置不準可拖曳圖釘校正</div>')
-          : '';
+          : '<div class="pop-hint">桿號是早年編的，跟實際桿位可能差幾十公尺；找桿以圖資上畫的桿位為準</div>';
         const navLat = taskNavByCoords(t) ? lat : 'null';
         const navLng = taskNavByCoords(t) ? lng : 'null';
 
@@ -6081,13 +6083,19 @@
       userMarker.setTooltipContent(`✅ 已複製 ${currentUserCode}`);
       setTimeout(() => {
         if (userMarker && currentUserCode) {
-          userMarker.setTooltipContent(`📍 ${currentUserCode}`);
+          userMarker.setTooltipContent(userLabelHtml = userLocLabel());
         }
       }, 1200);
     }
 
     let lastFix = null;
     let userFixAt = 0;
+    let currentUserAcc = 0, userLabelHtml = '';
+    function userLocLabel() {                                   // v203：圖號後面顯示 GPS 精度；超過 25 m 變橘色，代表這時候的位置不能全信
+      const a = Math.round(currentUserAcc || 0), bad = a > 25;
+      const show = a <= 10 ? a : Math.round(a / 5) * 5;          // 精度數字別一直跳：10 m 以上以 5 m 為單位
+      return `📍 ${currentUserCode}<span class="acc${bad ? ' bad' : ''}">±${show}m${bad ? ' 定位中' : ''}</span>`;
+    }
     function flyToUser() {                                      // 平滑飛到我的位置；縮太小（看到整個世界）時自動拉近到 17，已經比較近就維持目前縮放
       if (!userLatLng) return;
       try { map.flyTo(userLatLng, Math.max(map.getZoom(), 17), { duration: 0.9 }); } catch (e) { map.setView(userLatLng, Math.max(map.getZoom(), 17)); }
@@ -6100,19 +6108,22 @@
       userLatLng = [pos.coords.latitude, pos.coords.longitude];
       const prevCode = currentUserCode;
       currentUserCode = coordToPowerCode(userLatLng[0], userLatLng[1]);
-      const accuracy = Math.min(pos.coords.accuracy || 20, 120);
+      currentUserAcc = pos.coords.accuracy || 20;
+      const accuracy = Math.min(currentUserAcc, 120);
+      const accColor = currentUserAcc > 25 ? '#f97316' : '#3b82f6';
 
       if (userMarker) {
         userMarker.setLatLng(userLatLng);
-        if (currentUserCode !== prevCode) userMarker.setTooltipContent(`📍 ${currentUserCode}`);   // 圖號沒變就不更新文字
+        { const lb = userLocLabel(); if (lb !== userLabelHtml) userMarker.setTooltipContent(userLabelHtml = lb); }   // 圖號、精度都沒變就不更新文字
+        userCircle.setStyle({ color: accColor, fillColor: accColor });
         userCircle.setLatLng(userLatLng);
         userCircle.setRadius(accuracy);
       } else {
         userCircle = L.circle(userLatLng, {
           radius: accuracy,
-          color: '#3b82f6',
+          color: accColor,
           weight: 1,
-          fillColor: '#3b82f6',
+          fillColor: accColor,
           fillOpacity: 0.15,
           interactive: false
         }).addTo(map);
@@ -6130,7 +6141,7 @@
           interactive: true
         }).addTo(map);
 
-        const userTooltip = userMarker.bindTooltip(`📍 ${currentUserCode}`, {
+        const userTooltip = userMarker.bindTooltip(userLabelHtml = userLocLabel(), {
           permanent: true,
           direction: 'top',
           offset: [0, -10],
