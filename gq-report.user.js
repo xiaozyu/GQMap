@@ -2,7 +2,7 @@
 // @name         巨擎快速報工
 // @author       巨擎水電工程行
 // @namespace    giant-nav
-// @version      3.2
+// @version      3.3
 // @description  登入後自動開到預定報工新增；只輸入 施工號碼／施工地點／時段，其餘自動帶入。不自動存檔。
 // @match        https://service.taipower.com.tw/ndcis/*
 // @grant        GM_setValue
@@ -654,14 +654,21 @@
     if (document.getElementById('gqs')) return;
     const c = loadCfg();
     const m = document.createElement('div'); m.id = 'gqs';
-    m.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#0006;display:flex;align-items:center;justify-content:center;font:14px "Microsoft JhengHei",sans-serif';
+    m.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0006;display:flex;align-items:center;justify-content:center;font:14px "Microsoft JhengHei",sans-serif';
+    if (MOBILE) { m.style.alignItems = 'flex-start'; m.style.overflow = 'auto'; }
     const row = (a = {}) => `<tr>
       <td><input data-k="name" value="${a.name || ''}" style="width:4em"></td>
       <td><input data-k="dept" value="${a.dept || ''}" style="width:4em"></td>
       <td><input data-k="insp" value="${a.insp || ''}" style="width:5.5em"></td>
       <td><input data-k="note" value="${a.note || ''}" style="width:5em"></td>
       <td><button class="del">✕</button></td></tr>`;
-    m.innerHTML = `<div style="background:#fff;border-radius:10px;padding:14px 16px;max-height:90vh;overflow:auto;min-width:420px">
+    const boxCss = MOBILE ? 'background:#fff;padding:0 12px 14px;width:370px;box-sizing:border-box;min-height:100%'
+                          : 'background:#fff;border-radius:10px;padding:14px 16px;max-height:90vh;overflow:auto;min-width:420px';
+    m.innerHTML = `<div class="gqs-box" style="${boxCss}">
+      <div style="position:sticky;top:0;background:#fff;z-index:2;display:flex;justify-content:flex-end;gap:8px;padding:10px 0;border-bottom:1px solid #eee;margin-bottom:6px">
+        <button id="s-cancel2" style="padding:6px 14px">取消</button>
+        <button id="s-save2" style="background:#e67e22;color:#fff;border:0;padding:6px 18px;border-radius:4px;font-weight:bold">儲存</button>
+      </div>
       <b style="font-size:16px">⚙ 巨擎快速報工設定</b>
       <div style="margin:10px 0 4px;color:#666">地區（部門別代號／檢驗員員工號／備註）</div>
       <table id="s-tb" style="border-collapse:collapse">
@@ -670,7 +677,7 @@
       </table>
       <button id="s-add" style="margin-top:4px">＋新增地區</button>
       <div style="margin:12px 0 4px;color:#666">固定欄位</div>
-      <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:center">
+      <div style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:center" class="gqs-grid">
         承攬商代號<input id="s-ctr" value="${c.contractor}">
         工作班代號<input id="s-team" value="${c.team}">
         設備查核<input id="s-chk" value="${c.check}">
@@ -695,6 +702,9 @@
     tb.addEventListener('click', e => { if (e.target.classList.contains('del')) e.target.closest('tr').remove(); });
     g('s-add').onclick = () => tb.insertAdjacentHTML('beforeend', row());
     g('s-cancel').onclick = () => m.remove();
+    g('s-cancel2').onclick = () => m.remove();
+    m.querySelectorAll('.gqs-grid input:not([type=checkbox])').forEach(i => { i.style.width = '100%'; i.style.boxSizing = 'border-box'; });
+    if (MOBILE) m.querySelectorAll('#s-tb input').forEach(i => { i.style.width = i.dataset.k === 'name' ? '3.2em' : i.dataset.k === 'note' ? '4.2em' : '4.6em'; });
     const collect = () => ({
       areas: [...tb.querySelectorAll('tr')].slice(1).map(tr => {
         const o = {}; tr.querySelectorAll('input').forEach(i => o[i.dataset.k] = i.value.trim()); return o;
@@ -711,6 +721,7 @@
       if (o.hourTo <= o.hourFrom) return alert('時間條迄要大於起');
       commit(o);
     };
+    g('s-save2').onclick = () => g('s-save').click();
     g('s-exp').onclick = () => { const o = collect(); delete o.pin; delete o.acct; delete o.pwd; navigator.clipboard.writeText(JSON.stringify(o)); alert('已複製到剪貼簿，可貼到其他電腦匯入'); };
     g('s-imp').onclick = () => {
       const t = prompt('貼上匯出的設定文字');
