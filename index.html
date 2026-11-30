@@ -293,8 +293,6 @@
       border-radius: 8px !important; white-space: nowrap !important; box-shadow: var(--sh-1) !important; cursor: pointer !important; pointer-events: auto !important;
     }
     .user-loc-label:active { background: #0284c7 !important; color: #fff !important; }
-    .user-loc-label .acc { color: #7dd3fc; font-weight: 700; margin-left: 4px; }
-    .user-loc-label .acc.bad { color: #fb923c; }
     .case-label-large {
       background: rgba(8,13,26,.92) !important; border: 1.5px solid var(--blue-d) !important; color: #fff !important;
       font-size: 12px !important; font-weight: 700 !important; padding: 3px 8px !important; border-radius: 8px !important;
@@ -487,7 +485,11 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v205</div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
+          <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
+        </div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v204</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -545,6 +547,8 @@
         <div class="sheet-buttons">
           <button id="btn-action-load" class="sheet-btn btn-sheet-load">📂 開啟這天</button>
           <button id="btn-action-copy" class="sheet-btn btn-sheet-copy">📋 複製日記文字</button>
+          <button id="btn-action-report" class="sheet-btn" style="background:#ea580c;color:#fff;">📤 送去台電報工</button>
+          <button class="sheet-btn" style="background:#334155;color:#e2e8f0;" onclick="gqReportGuide()">🧩 報工工具安裝說明</button>
           <button id="btn-action-save" class="sheet-btn btn-sheet-save">📥 複製目前畫面到這天</button>
           <button id="btn-action-del" class="sheet-btn btn-sheet-del">🗑️ 刪除此日紀錄</button>
           <button class="sheet-btn" style="background:#334155;color:#e2e8f0;" onclick="logsBakPanel()">🛟 找回被刪的紀錄</button>
@@ -622,7 +626,7 @@
       const step = (n, t) => `<div style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><b style="flex:none;width:26px;height:26px;border-radius:13px;background:#2563eb;color:#fff;font:800 14px/26px sans-serif;text-align:center">${n}</b><div style="font:600 15px/1.6 sans-serif">${t}</div></div>`;
       const shareIco = '<svg width="18" height="22" viewBox="0 0 18 22" style="vertical-align:-4px;margin:0 2px"><path d="M9 1v13M4.5 5.5 9 1l4.5 4.5" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 9H3a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 3 20h12a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 15 9h-2" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/></svg>';
       let body;
-      if (gqInApp) body = step(1, '這是 LINE／FB 裡面開的網頁，<b>不能安裝</b>') + step(2, gqIOS ? '按右下角「⋯」或分享 → 選<b>「用 Safari 開啟」</b>' : '按右上角「⋮」→ 選<b>「用 Chrome 開啟」</b>') + step(3, '在 Safari／Chrome 打開後，再按一次 📲 安裝');
+      if (gqInApp) body = step(1, '這是 LINE／FB 裡面開的網頁，<b>不能安裝</b>') + step(2, gqIOS ? '按右下角「⋯」或分享 → 選<b>「用 Safari 開啟」</b>' : '按右上角「⋮」→ 選<b>「用其他瀏覽器開啟」</b>（要台電報工的人選 <b>Edge</b>）') + step(3, '在 Safari／Chrome 打開後，再按一次 📲 安裝');
       else if (gqIOS) body = step(1, `按 Safari 下方（iPad 在右上）的<b>分享鍵</b>${shareIco}`) + step(2, '往下滑，選<b>「加入主畫面」</b>（找不到就按最下面「編輯動作」加進來）') + step(3, '右上角按<b>「新增」</b>，桌面就會出現巨擎導航的圖示') + '<div style="margin-top:6px;color:#94a3b8;font-size:13px">之後從桌面圖示打開，就是全螢幕 App，不會有網址列。</div>';
       else body = step(1, '按瀏覽器右上角「⋮」') + step(2, '選<b>「安裝應用程式」</b>或<b>「加到主畫面」</b>');
       const ov = document.createElement('div'); ov.className = 'gq-overlay'; ov.style.display = 'flex'; ov.style.zIndex = '100002';
@@ -632,6 +636,147 @@
       document.body.appendChild(ov); gqBackPush('install', () => ov.remove());
     }
     if (btnInstall && !gqStandalone && (gqIOS || gqInApp)) btnInstall.style.display = 'block';
+    // ==================================================================
+    //  v203 🧳 資料搬家：換瀏覽器（Chrome → Edge）或換手機時，把本機資料整包帶走
+    //   - localStorage 所有 tpc_ 開頭（工單、月紀錄、筆跡、設定、同步身分…）
+    //   - IndexedDB gq_todo（待辦＋照片）
+    //   - CAD 圖資快取不帶（會自己重新下載）
+    //  同一個瀏覽器裡，github.io 底下不同專案共用同一份資料，不用搬
+    // ==================================================================
+    const gqIsAndroid = /Android/i.test(gqUA), gqIsEdge = /EdgA?\//.test(gqUA);
+    function gqSheet(title, html, id) {
+      const ov = document.createElement('div'); ov.className = 'gq-overlay'; ov.style.display = 'flex'; ov.style.zIndex = '100002';
+      ov.innerHTML = `<div class="gq-sheet" style="max-height:88vh;overflow:auto"><div class="gq-title"><span>${title}</span><button class="gq-x">✕</button></div>${html}<div class="gq-actions"><button class="gq-btn ok">關閉</button></div></div>`;
+      const close = () => { ov.remove(); gqBackDone(id); };
+      ov.querySelector('.gq-x').onclick = close; ov.querySelector('.gq-btn.ok').onclick = close; ov.onclick = (e) => { if (e.target === ov) close(); };
+      document.body.appendChild(ov); gqBackPush(id, () => ov.remove());
+      return ov;
+    }
+    const gqStep = (n, t) => `<div style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><b style="flex:none;width:26px;height:26px;border-radius:13px;background:#2563eb;color:#fff;font:800 14px/26px sans-serif;text-align:center">${n}</b><div style="font:600 15px/1.6 sans-serif">${t}</div></div>`;
+    const gqBtnCss = 'display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:10px;font:700 15px sans-serif;color:#fff;cursor:pointer;text-align:center;text-decoration:none;box-sizing:border-box';
+    const gqEdgeIntent = () => 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.microsoft.emmx;S.browser_fallback_url=' + encodeURIComponent('https://play.google.com/store/apps/details?id=com.microsoft.emmx') + ';end';
+
+    function gqIdbDump(name, stores) {
+      return new Promise(res => {
+        let q; try { q = indexedDB.open(name); } catch (e) { return res(null); }
+        q.onerror = () => res(null);
+        q.onsuccess = async () => {
+          const d = q.result, out = {};
+          for (const st of stores) {
+            if (!d.objectStoreNames.contains(st)) continue;
+            const rows = await new Promise(r2 => {
+              const arr = []; const c = d.transaction(st).objectStore(st).openCursor();
+              c.onsuccess = () => { const cur = c.result; if (cur) { arr.push([cur.key, cur.value]); cur.continue(); } else r2(arr); };
+              c.onerror = () => r2(arr);
+            });
+            for (const row of rows) if (row[1] instanceof Blob) row[1] = { __blob: await new Promise(r3 => { const fr = new FileReader(); fr.onload = () => r3(fr.result); fr.readAsDataURL(row[1]); }) };
+            out[st] = rows;
+          }
+          d.close(); res(out);
+        };
+      });
+    }
+    function gqIdbRestore(name, data) {
+      return new Promise(res => {
+        const q = indexedDB.open(name, 1);
+        q.onupgradeneeded = () => { const d = q.result; Object.keys(data).forEach(st => { if (!d.objectStoreNames.contains(st)) d.createObjectStore(st); }); };
+        q.onerror = () => res(false);
+        q.onsuccess = async () => {
+          const d = q.result;
+          for (const st of Object.keys(data)) {
+            if (!d.objectStoreNames.contains(st)) continue;
+            const rows = [];
+            for (const [k, v] of data[st]) rows.push([k, v && v.__blob ? await (await fetch(v.__blob)).blob() : v]);
+            await new Promise(r2 => { const tx = d.transaction(st, 'readwrite'); const os = tx.objectStore(st); rows.forEach(([k, v]) => os.put(v, k)); tx.oncomplete = r2; tx.onerror = r2; });
+          }
+          d.close(); res(true);
+        };
+      });
+    }
+    async function gqExportAll() {
+      const ls = {};
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('tpc_')) ls[k] = localStorage.getItem(k); }
+      const todo = await gqIdbDump('gq_todo', ['todos', 'photos']);
+      const pkg = { app: 'gqnav', v: 1, at: new Date().toISOString(), ls, idb: todo ? { gq_todo: todo } : {} };
+      const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+      const file = new File([JSON.stringify(pkg)], `巨擎導航備份_${stamp}.json`, { type: 'application/json' });
+      // 手機優先用分享（可直接丟 LINE 給自己／存到雲端硬碟）；不行就下載
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: file.name }); return file; } catch (e) { if (e && e.name === 'AbortError') return null; }
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      return file;
+    }
+    async function gqImportAll(file) {
+      let pkg; try { pkg = JSON.parse(await file.text()); } catch (e) { alert('這不是巨擎導航的備份檔'); return; }
+      if (!pkg || pkg.app !== 'gqnav' || !pkg.ls) { alert('這不是巨擎導航的備份檔'); return; }
+      const n = Object.keys(pkg.ls).length;
+      const ml = (() => { try { return Object.keys(JSON.parse(pkg.ls.tpc_month_logs || '{}')).length; } catch (e) { return 0; } })();
+      if (!(await gqConfirm(`備份時間：${(pkg.at || '').replace('T', ' ').slice(0, 16)}\n月紀錄 ${ml} 天、共 ${n} 項資料\n\n匯入會「覆蓋這支手機目前的資料」，確定嗎？`, { danger: true, okText: '匯入' }))) return;
+      // 先把現在的資料留一份在本機（tpc_import_bak），萬一匯錯還救得回來
+      try { const cur = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('tpc_') && k !== 'tpc_import_bak') cur[k] = localStorage.getItem(k); } localStorage.setItem('tpc_import_bak', JSON.stringify({ at: Date.now(), ls: cur })); } catch (e) {}
+      let fail = 0;
+      for (const [k, v] of Object.entries(pkg.ls)) { if (k === 'tpc_import_bak') continue; try { localStorage.setItem(k, v); } catch (e) { fail++; } }
+      if (pkg.idb && pkg.idb.gq_todo) await gqIdbRestore('gq_todo', pkg.idb.gq_todo);
+      alert(fail ? `匯入完成，但有 ${fail} 項存不下（手機空間不足？）` : '匯入完成，即將重新載入');
+      location.reload();
+    }
+    function gqMigrateUI() {
+      let extra = '';
+      if (gqIsAndroid && !gqIsEdge) extra = `<a href="${gqEdgeIntent()}" style="${gqBtnCss};background:#0e7490">🌐 用 Edge 打開巨擎導航</a>`;
+      const ov = gqSheet('🧳 資料搬家', `
+        <div style="font:600 14px/1.6 sans-serif;color:#cbd5e1">換瀏覽器（例如 Chrome → Edge）或換手機時用。<br>同一個瀏覽器裡開新版巨擎導航，資料本來就共用，不用搬。</div>
+        ${gqStep(1, '在<b>舊的</b>（例如 Chrome 裝的巨擎導航）按「📦 匯出」，存檔或用 LINE 傳給自己')}
+        <button id="gq-mg-exp" style="${gqBtnCss};background:#7c3aed">📦 匯出全部資料</button>
+        ${gqStep(2, '在<b>新的</b>（例如 Edge）打開巨擎導航，按「📥 匯入」選剛剛的檔案')}
+        <button id="gq-mg-imp" style="${gqBtnCss};background:#16a34a">📥 匯入備份檔</button>
+        ${extra}
+        <div style="font:500 12px/1.6 sans-serif;color:#94a3b8;margin-top:6px">會帶走：工單、月紀錄、筆跡、待辦（含照片）、設定、同步身分。CAD 圖資不帶，新的那邊會自己重新下載。<br>匯入前會自動在本機留一份舊資料。</div>
+        <input type="file" id="gq-mg-file" accept=".json,application/json" style="display:none">`, 'migrate');
+      ov.querySelector('#gq-mg-exp').onclick = async (e) => { e.target.disabled = true; e.target.textContent = '打包中…'; try { const f = await gqExportAll(); e.target.textContent = f ? `✔ 已匯出 ${(f.size / 1048576).toFixed(1)} MB` : '📦 匯出全部資料'; } catch (err) { alert('匯出失敗：' + err.message); e.target.textContent = '📦 匯出全部資料'; } e.target.disabled = false; };
+      ov.querySelector('#gq-mg-imp').onclick = () => ov.querySelector('#gq-mg-file').click();
+      ov.querySelector('#gq-mg-file').onchange = (e) => { const f = e.target.files && e.target.files[0]; if (f) gqImportAll(f); };
+    }
+    window.gqMigrateUI = gqMigrateUI;
+
+    // ==================================================================
+    //  v203 🧩 報工工具安裝說明：依手機／瀏覽器顯示對應步驟
+    //  報工腳本放在同一個 repo：./gq-report.user.js
+    // ==================================================================
+    function gqReportGuide() {
+      const js = new URL('./gq-report.user.js', location.href).href;
+      const lineUrl = new URL('./?openExternalBrowser=1', location.href).href;
+      let body = '';
+      if (gqInApp) {
+        body = gqStep(1, '這是 LINE 裡面開的，<b>裝不了報工工具</b>') + gqStep(2, gqIOS ? '按右下角「⋯」→「用 Safari 開啟」' : '按右上角「⋮」→「用其他瀏覽器開啟」→ 選 <b>Edge</b>');
+      } else if (gqIOS) {
+        body = gqStep(1, 'App Store 安裝 <b>Userscripts</b>（免費）或 <b>Tampermonkey</b>')
+          + gqStep(2, '設定 → App → Safari → 延伸功能 → 打開它，允許「所有網站」')
+          + gqStep(3, '用 <b>Safari</b> 打開下面的腳本連結，點網址列左邊的「ᴀA」→ 選 Userscripts／Tampermonkey → 安裝')
+          + `<a href="${js}" target="_blank" style="${gqBtnCss};background:#ea580c">📥 打開報工腳本</a>`;
+      } else if (gqIsAndroid && !gqIsEdge) {
+        body = gqStep(1, 'Android 的 Chrome <b>不能裝擴充功能</b>，報工要用 <b>Edge</b>')
+          + `<a href="${gqEdgeIntent()}" style="${gqBtnCss};background:#0e7490">🌐 用 Edge 打開巨擎導航（沒裝會跳商店）</a>`
+          + gqStep(2, '到 Edge 之後再按一次「🧩 報工工具」看下一步')
+          + gqStep(3, '原本 Chrome 的資料：在 Chrome 這邊先按「🧳 資料搬家 → 匯出」，到 Edge 再匯入');
+      } else if (gqIsAndroid) {
+        body = gqStep(1, 'Edge 右下角「≡」→「擴充功能」→ 安裝 <b>Tampermonkey</b>')
+          + gqStep(2, '按下面按鈕，Tampermonkey 會跳出安裝畫面 → 按「安裝」')
+          + `<a href="${js}" style="${gqBtnCss};background:#ea580c">📥 安裝報工腳本</a>`
+          + gqStep(3, '用 Edge 登入台電（收信認證）。之後月紀錄按「📤 送去台電報工」就會自動帶過去');
+      } else {
+        body = gqStep(1, 'Chrome／Edge 安裝 <b>Tampermonkey</b> 擴充功能')
+          + gqStep(2, 'Chrome 要到 chrome://extensions → Tampermonkey「詳細資料」→ 打開<b>「允許使用者指令碼」</b>')
+          + `<a href="${js}" target="_blank" style="${gqBtnCss};background:#ea580c">📥 安裝報工腳本</a>`;
+      }
+      body += `<div style="font:500 12px/1.6 sans-serif;color:#94a3b8;margin-top:8px">腳本更新時，再按一次安裝就會覆蓋成新版。<br>報工設定（地區、檢驗員、工作班）在報工面板的 ⚙ 改，每個班自己設。</div>
+        <button id="gq-rg-share" style="${gqBtnCss};background:#334155">🔗 複製給同事的 LINE 連結（會自動跳出 LINE 用外部瀏覽器開）</button>`;
+      const ov = gqSheet('🧩 台電報工工具', body, 'rguide');
+      ov.querySelector('#gq-rg-share').onclick = (e) => { try { navigator.clipboard.writeText(lineUrl); e.target.textContent = '✔ 已複製：' + lineUrl; } catch (err) { prompt('複製這個連結', lineUrl); } };
+    }
+    window.gqReportGuide = gqReportGuide;
+
     if (btnInstall) {
       btnInstall.onclick = () => {
         if (deferredPrompt) {
@@ -814,41 +959,27 @@
       return cleaned;
     }
 
-    // v204：反查路名。OSM 鄉下的小巷常常沒有掛在建物上 → 第一次只回「大肚區」
-    //   1) zoom 18（建物）→ 沒路名再用 17（道路）→ 16，抓「最近的那條路」
-    //   2) 都沒有：只回行政區（不顯示村里）
-    const nomiQ = { last: 0 };
-    async function nomiReverse(lat, lng, zoom) {
-      const wait = 1100 - (Date.now() - nomiQ.last); if (wait > 0) await new Promise(r => setTimeout(r, wait));   // OSM 規定每秒最多 1 次
-      nomiQ.last = Date.now();
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=${zoom}&addressdetails=1`;
-      const resp = await fetch(url, { headers: { 'Accept-Language': 'zh-TW' } });
-      if (!resp.ok) return null;
-      return (await resp.json()).address || null;
-    }
     async function fetchCleanAddress(lat, lng) {
-      let area = '';
       try {
-        for (const z of [18, 17, 16]) {
-          const addr = await nomiReverse(lat, lng, z); if (!addr) continue;
-          const road = addr.road || addr.pedestrian || addr.footway || addr.path || addr.street || '';
-          if (!area) area = addr.suburb || addr.city_district || addr.town || addr.village || addr.neighbourhood || '';
-          if (road) return cleanAndFixAddress(`${road}${addr.house_number && z === 18 ? addr.house_number + '號' : ''}`);
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
+        const resp = await fetch(url, { headers: { 'Accept-Language': 'zh-TW' } });
+        if (!resp.ok) return '';
+        const data = await resp.json();
+        const addr = data.address || {};
+
+        let road = addr.road || addr.street || '';
+        let suburb = addr.suburb || addr.neighbourhood || addr.village || addr.town || addr.city_district || '';
+        let houseNumber = addr.house_number ? `${addr.house_number}號` : '';
+
+        if (road) {
+          let res = `${road}${houseNumber}`;
+          return cleanAndFixAddress(res);
         }
-      } catch (e) {}
-      return area || '';
-    }
-    // 開 App 時：今天的工單如果備註只有「大肚區」這種行政區，背景再查一次路名
-    async function refreshVagueNotes() {
-      const vague = (n) => !n || n === '施工地點' || /^[一-龥]{1,5}[區鄉鎮市](?:[一-龥]{1,4}[里村])?$/.test(n.trim());
-      for (const t of (tasks || []).slice()) {
-        if (!t || t.code === '📍地址導航' || t.manual || !vague(t.note)) continue;
-        const tw = taipowerToTWD67(sanitizeTaipowerCode(t.code)); if (!tw) continue;
-        const w = twd67ToWGS84(tw[0], tw[1]), road = await fetchCleanAddress(w.lat, w.lng);
-        if (road && road !== t.note && tasks.includes(t)) { t.note = road; saveTasks(); renderTasks(); }
+        return suburb || '';
+      } catch (e) {
+        return '';
       }
     }
-    setTimeout(() => { try { refreshVagueNotes(); } catch (e) {} }, 5000);
 
     // ==================================================================
     //  ★ 中文地址定位：多層備援 + 快取 + 手動校正記憶
@@ -2770,7 +2901,7 @@
           ? (t.approx !== false && !t.manual
               ? '<div class="pop-warn">⚠ 約略位置，導航會用地址文字；可拖曳圖釘校正</div>'
               : '<div class="pop-hint">位置不準可拖曳圖釘校正</div>')
-          : '<div class="pop-hint">桿號是早年編的，跟實際桿位可能差幾十公尺；找桿以圖資上畫的桿位為準</div>';
+          : '';
         const navLat = taskNavByCoords(t) ? lat : 'null';
         const navLng = taskNavByCoords(t) ? lng : 'null';
 
@@ -6097,19 +6228,13 @@
       userMarker.setTooltipContent(`✅ 已複製 ${currentUserCode}`);
       setTimeout(() => {
         if (userMarker && currentUserCode) {
-          userMarker.setTooltipContent(userLabelHtml = userLocLabel());
+          userMarker.setTooltipContent(`📍 ${currentUserCode}`);
         }
       }, 1200);
     }
 
     let lastFix = null;
     let userFixAt = 0;
-    let currentUserAcc = 0, userLabelHtml = '';
-    function userLocLabel() {                                   // v203：圖號後面顯示 GPS 精度；超過 25 m 變橘色，代表這時候的位置不能全信
-      const a = Math.round(currentUserAcc || 0), bad = a > 25;
-      const show = a <= 10 ? a : Math.round(a / 5) * 5;          // 精度數字別一直跳：10 m 以上以 5 m 為單位
-      return `📍 ${currentUserCode}<span class="acc${bad ? ' bad' : ''}">±${show}m${bad ? ' 定位中' : ''}</span>`;
-    }
     function flyToUser() {                                      // 平滑飛到我的位置；縮太小（看到整個世界）時自動拉近到 17，已經比較近就維持目前縮放
       if (!userLatLng) return;
       try { map.flyTo(userLatLng, Math.max(map.getZoom(), 17), { duration: 0.9 }); } catch (e) { map.setView(userLatLng, Math.max(map.getZoom(), 17)); }
@@ -6122,22 +6247,19 @@
       userLatLng = [pos.coords.latitude, pos.coords.longitude];
       const prevCode = currentUserCode;
       currentUserCode = coordToPowerCode(userLatLng[0], userLatLng[1]);
-      currentUserAcc = pos.coords.accuracy || 20;
-      const accuracy = Math.min(currentUserAcc, 120);
-      const accColor = currentUserAcc > 25 ? '#f97316' : '#3b82f6';
+      const accuracy = Math.min(pos.coords.accuracy || 20, 120);
 
       if (userMarker) {
         userMarker.setLatLng(userLatLng);
-        { const lb = userLocLabel(); if (lb !== userLabelHtml) userMarker.setTooltipContent(userLabelHtml = lb); }   // 圖號、精度都沒變就不更新文字
-        userCircle.setStyle({ color: accColor, fillColor: accColor });
+        if (currentUserCode !== prevCode) userMarker.setTooltipContent(`📍 ${currentUserCode}`);   // 圖號沒變就不更新文字
         userCircle.setLatLng(userLatLng);
         userCircle.setRadius(accuracy);
       } else {
         userCircle = L.circle(userLatLng, {
           radius: accuracy,
-          color: accColor,
+          color: '#3b82f6',
           weight: 1,
-          fillColor: accColor,
+          fillColor: '#3b82f6',
           fillOpacity: 0.15,
           interactive: false
         }).addTo(map);
@@ -6155,7 +6277,7 @@
           interactive: true
         }).addTo(map);
 
-        const userTooltip = userMarker.bindTooltip(userLabelHtml = userLocLabel(), {
+        const userTooltip = userMarker.bindTooltip(`📍 ${currentUserCode}`, {
           permanent: true,
           direction: 'top',
           offset: [0, -10],
@@ -6374,6 +6496,15 @@
       if (!records || records.length === 0) return;
       const text = `${selectedDate} 工單紀錄：\n` + records.map((t, idx) => `#${idx + 1} | ${t.time || ''} ${t.isND ? '[ND] ' : ''}${t.code} ${t.note}`).join('\n');
       silentCopy(text);
+    };
+
+    // v203 送去台電報工：把這天的工單紀錄放進網址 #gq=…，開台電 NDCIS；「巨擎快速報工」腳本接手（資料不會送到台電伺服器，# 後面只有瀏覽器看得到）
+    document.getElementById('btn-action-report').onclick = () => {
+      const records = monthLogs[selectedDate];
+      if (!records || records.length === 0) { alert('這天沒有工單紀錄'); return; }
+      const text = `${selectedDate} 工單紀錄：\n` + records.map((t, idx) => `#${idx + 1} | ${t.time || ''} ${t.isND ? '[ND] ' : ''}${t.code} ${t.note || ''}`).join('\n');
+      const b64 = btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      window.open('https://service.taipower.com.tw/ndcis/web/#gq=' + b64, '_blank');
     };
 
     // 複製目前畫面到另一天：採「追加」，相同工單略過，絕不覆蓋原有紀錄
