@@ -487,7 +487,7 @@
           <button onclick="clearCadStore()" class="cad-mini-btn" style="background:transparent;color:#94a3b8;font-weight:600;border-color:rgba(148,163,184,.45)">🗑清除</button>
           <button onclick="cycleCadQuality()" class="cad-mini-btn" id="cad-q-btn" style="background:#334155;display:none;">畫質</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v204</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v205</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -816,7 +816,7 @@
 
     // v204：反查路名。OSM 鄉下的小巷常常沒有掛在建物上 → 第一次只回「大肚區」
     //   1) zoom 18（建物）→ 沒路名再用 17（道路）→ 16，抓「最近的那條路」
-    //   2) 都沒有：用國土測繪中心查村里，至少回「大肚區王田里」，比只有區好找
+    //   2) 都沒有：只回行政區（不顯示村里）
     const nomiQ = { last: 0 };
     async function nomiReverse(lat, lng, zoom) {
       const wait = 1100 - (Date.now() - nomiQ.last); if (wait > 0) await new Promise(r => setTimeout(r, wait));   // OSM 規定每秒最多 1 次
@@ -825,14 +825,6 @@
       const resp = await fetch(url, { headers: { 'Accept-Language': 'zh-TW' } });
       if (!resp.ok) return null;
       return (await resp.json()).address || null;
-    }
-    async function nlscVillage(lat, lng) {
-      try {
-        const r = await fetch(`https://api.nlsc.gov.tw/other/TownVillagePointQuery1/${lng}/${lat}/4326`);
-        if (!r.ok) return '';
-        const x = new DOMParser().parseFromString(await r.text(), 'text/xml'), g = (t) => (x.getElementsByTagName(t)[0] || {}).textContent || '';
-        return (g('townName') + g('villageName')).trim();
-      } catch (e) { return ''; }
     }
     async function fetchCleanAddress(lat, lng) {
       let area = '';
@@ -844,12 +836,11 @@
           if (road) return cleanAndFixAddress(`${road}${addr.house_number && z === 18 ? addr.house_number + '號' : ''}`);
         }
       } catch (e) {}
-      const vil = await nlscVillage(lat, lng);
-      return vil || area || '';
+      return area || '';
     }
     // 開 App 時：今天的工單如果備註只有「大肚區」這種行政區，背景再查一次路名
     async function refreshVagueNotes() {
-      const vague = (n) => !n || n === '施工地點' || /^[一-龥]{1,5}[區鄉鎮市里]$/.test(n.trim());
+      const vague = (n) => !n || n === '施工地點' || /^[一-龥]{1,5}[區鄉鎮市](?:[一-龥]{1,4}[里村])?$/.test(n.trim());
       for (const t of (tasks || []).slice()) {
         if (!t || t.code === '📍地址導航' || t.manual || !vague(t.note)) continue;
         const tw = taipowerToTWD67(sanitizeTaipowerCode(t.code)); if (!tw) continue;
