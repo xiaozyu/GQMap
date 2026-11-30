@@ -2,7 +2,7 @@
 // @name         巨擎快速報工
 // @author       巨擎水電工程行
 // @namespace    giant-nav
-// @version      3.3
+// @version      3.5
 // @description  登入後自動開到預定報工新增；只輸入 施工號碼／施工地點／時段，其餘自動帶入。不自動存檔。
 // @match        https://service.taipower.com.tw/ndcis/*
 // @grant        GM_setValue
@@ -688,7 +688,7 @@
         登入後自動開啟<label><input id="s-nav" type="checkbox" ${c.autoNav ? 'checked' : ''}> 工安查核作業→預定報工日誌維護→新增</label>
         登入帳號<input id="s-acct" value="${c.acct || ''}" autocomplete="off">
         登入密碼<input id="s-pwd" type="password" value="${dec(c.pwd)}" autocomplete="new-password">
-        憑證 PIN<input id="s-pin" type="password" value="${dec(c.pin)}" autocomplete="new-password" placeholder="一鍵登入時複製到剪貼簿">
+        ${MOBILE ? '' : `憑證 PIN<input id="s-pin" type="password" value="${dec(c.pin)}" autocomplete="new-password" placeholder="一鍵登入時複製到剪貼簿">`}
         <span></span><span style="font-size:12px;color:#c0392b">帳密／PIN 只做編碼存在本機，不是加密；共用電腦別填。按「一鍵登入」才會使用</span>
       </div>
       <div style="margin-top:14px;display:flex;gap:8px;justify-content:space-between">
@@ -712,9 +712,17 @@
       contractor: g('s-ctr').value.trim(), team: g('s-team').value.trim(),
       check: g('s-chk').value.trim(), content: g('s-cnt').value.trim(),
       hourFrom: Math.max(0, +g('s-hf').value || 8), hourTo: Math.min(24, +g('s-ht').value || 19), clickLen: Math.max(30, Math.round((+g('s-cl').value || 60) / 30) * 30),
-      autoNav: g('s-nav').checked, pin: enc(g('s-pin').value)
+      autoNav: g('s-nav').checked, pin: g('s-pin') ? enc(g('s-pin').value) : loadCfg().pin,
+      acct: g('s-acct').value.trim(), pwd: enc(g('s-pwd').value),
     });
-    const commit = o => { GM_setValue(CFG_KEY, JSON.stringify(o)); applyCfg(); m.remove(); document.getElementById('gqq')?.remove(); };
+    const commit = o => {
+      GM_setValue(CFG_KEY, JSON.stringify(o)); applyCfg(); m.remove(); document.getElementById('gqq')?.remove();
+      if (/\/Login\//i.test(location.pathname) && o.acct) {   // 在登入頁存檔 → 馬上填進去
+        const { acct, pwd } = findAcctPwd();
+        if (acct) nativeSet(acct, o.acct);
+        if (pwd && o.pwd) nativeSet(pwd, dec(o.pwd));
+      }
+    };
     g('s-save').onclick = () => {
       const o = collect();
       if (!o.areas.length) return alert('至少要有一個地區');
