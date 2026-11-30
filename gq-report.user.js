@@ -2,7 +2,7 @@
 // @name         巨擎快速報工
 // @author       巨擎水電工程行
 // @namespace    giant-nav
-// @version      3.1
+// @version      3.2
 // @description  登入後自動開到預定報工新增；只輸入 施工號碼／施工地點／時段，其餘自動帶入。不自動存檔。
 // @match        https://service.taipower.com.tw/ndcis/*
 // @grant        GM_setValue
@@ -689,6 +689,7 @@
         <span><button id="s-cancel">取消</button> <button id="s-save" style="background:#e67e22;color:#fff;border:0;padding:4px 14px;border-radius:4px">儲存</button></span>
       </div></div>`;
     document.body.appendChild(m);
+    if (MOBILE) m.firstElementChild.style.zoom = vvK();
     const g = id => m.querySelector('#' + id);
     const tb = g('s-tb');
     tb.addEventListener('click', e => { if (e.target.classList.contains('del')) e.target.closest('tr').remove(); });
@@ -733,28 +734,59 @@
     return m.find(e => !m.some(o => o !== e && e.contains(o))) || null;   // 取最內層
   };
 
-  // 登入頁：⚡一鍵登入（填帳密＋複製 PIN＋按登入）＋ ⚙ 設定。只在按下時動作，不會自己跑
+  // 登入頁：
+  //  電腦：⚡一鍵登入（填帳密＋複製 PIN＋按承攬商登入）
+  //  手機／電子郵件登入：自動填帳密；收到信後複製驗證碼 → 按「📋 貼上驗證碼並登入」
+  //  都只在你按下時才送出，不會自己一直重登
+  function findAcctPwd() {
+    const pwd = $q('input[type=password]').find(shown);
+    const texts = $q('input[type=text],input[type=email],input:not([type])').filter(shown);
+    const acct = pwd ? texts.filter(t => t.compareDocumentPosition(pwd) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : texts[0];
+    return { acct, pwd };
+  }
+  function findCodeInput() {
+    const ins = $q('input[type=text],input[type=tel],input[type=number],input[type=password],input:not([type])').filter(shown);
+    const byAttr = ins.find(i => /驗證|otp|code|verif|captcha|chk/i.test([i.id, i.name, i.placeholder, i.title].join(' ')));
+    if (byAttr) return byAttr;
+    const lb = $q('td,th,label,span,div').find(e => e.children.length <= 2 && /驗證碼/.test(norm(e.textContent)) && norm(e.textContent).length <= 12);
+    if (lb) {
+      for (let el = lb, lv = 0; el && lv < 3; el = el.parentElement, lv++) {
+        const i = el.querySelector && $q('input', el).find(x => shown(x) && x.type !== 'hidden' && x.type !== 'button' && x.type !== 'submit');
+        if (i) return i;
+        const nx = el.nextElementSibling && $q('input', el.nextElementSibling).find(shown);
+        if (nx) return nx;
+      }
+    }
+    const { acct, pwd } = findAcctPwd();
+    return ins.filter(i => i !== acct && i !== pwd && !i.value).pop() || null;
+  }
   function loginHelper() {
     if (!/\/Login\//i.test(location.pathname) || W.top !== W.self) return;
-    if (MOBILE) { if (!loginHelper.marked) { loginHelper.marked = true; GM_setValue(NAV_KEY, JSON.stringify({ t: Date.now(), step: 'tab' })); } return; }
     if (!loginHelper.marked) { loginHelper.marked = true; GM_setValue(NAV_KEY, JSON.stringify({ t: Date.now(), step: 'tab' })); }
     if (document.getElementById('gql') || !document.body) return;
+    const c0 = loadCfg();
+    // 帳密自動帶入（只填、不送出）
+    if (c0.acct) {
+      const { acct, pwd } = findAcctPwd();
+      if (acct && !acct.value) nativeSet(acct, c0.acct);
+      if (pwd && !pwd.value && c0.pwd) nativeSet(pwd, dec(c0.pwd));
+    }
     const b = document.createElement('div'); b.id = 'gql';
-    b.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;text-align:right;font:15px "Microsoft JhengHei",sans-serif';
+    b.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;text-align:right;font:15px "Microsoft JhengHei",sans-serif;max-width:92vw';
+    if (MOBILE) { b.style.zoom = vvK(); b.style.right = '6px'; b.style.left = '6px'; }
+    const big = 'padding:14px 18px;font-size:18px;border:0;border-radius:10px;box-shadow:0 4px 14px #0004;cursor:pointer;margin:3px';
     b.innerHTML = `<div id="gql-msg" style="background:#fffbe6;border:1px solid #e67e22;padding:6px 10px;border-radius:6px;margin-bottom:6px;display:none;text-align:left"></div>
-      <button id="gql-btn" style="padding:14px 22px;font-size:18px;background:#e67e22;color:#fff;border:0;border-radius:10px;box-shadow:0 4px 14px #0004;cursor:pointer">⚡ 一鍵登入 (Enter)</button>
-      <button id="gql-cfg" title="設定帳號／密碼／PIN" style="padding:14px;font-size:18px;margin-left:4px;border:0;border-radius:10px;cursor:pointer;box-shadow:0 4px 14px #0004">⚙</button>`;
+      ${MOBILE ? '' : `<button id="gql-btn" style="${big};background:#e67e22;color:#fff">⚡ 一鍵登入 (Enter)</button>`}
+      <button id="gql-code" style="${big};background:#2a7ab0;color:#fff">📋 貼上驗證碼並登入</button>
+      <button id="gql-cfg" title="設定帳號／密碼／PIN" style="${big};background:#eee">⚙</button>`;
     document.body.appendChild(b);
     const msg = t => { const m = b.querySelector('#gql-msg'); m.style.display = ''; m.innerHTML = t; };
     let clearTimer = null, busy = false;
-    const go = async () => {
+    const go = async () => {      // 憑證登入（電腦）
       if (busy) return; busy = true; setTimeout(() => busy = false, 5000);
       const c = loadCfg(), lines = [];
       if (c.acct) {
-        const pwd = $q('input[type=password]').find(shown);
-        const texts = $q('input[type=text],input:not([type])').filter(shown);
-        // 帳號欄 = 密碼欄前面最近的文字欄
-        const acct = pwd ? texts.filter(t => t.compareDocumentPosition(pwd) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : texts[0];
+        const { acct, pwd } = findAcctPwd();
         if (acct) nativeSet(acct, c.acct);
         if (pwd && c.pwd) nativeSet(pwd, dec(c.pwd));
         lines.push(acct ? '✔ 帳號' : '✘ 找不到帳號欄', c.pwd ? (pwd ? '✔ 密碼' : '✘ 找不到密碼欄') : '密碼未設定');
@@ -772,9 +804,34 @@
       else lines.push('✘ 找不到「承攬商登入」按鈕，請自己按');
       msg(lines.join('　'));
     };
-    b.querySelector('#gql-btn').onclick = go;
+    const pasteCode = async () => {   // 電子郵件驗證碼
+      let text = '';
+      try { text = await navigator.clipboard.readText(); } catch (e) {}
+      // 信件格式：「…外網登入驗證碼為：399741」；整封複製或只複製數字都可以
+      let m = (text || '').match(/驗證碼\D{0,6}(\d{4,8})/) || (text || '').match(/\b(\d{6})\b/) || (text || '').match(/(\d{4,8})/);
+      if (!m) {
+        const t = prompt('讀不到剪貼簿，請貼上驗證碼（或整段信件內容）') || '';
+        m = t.match(/驗證碼\D{0,6}(\d{4,8})/) || t.match(/(\d{4,8})/);
+      }
+      if (!m) return msg('✘ 剪貼簿裡沒有驗證碼，先到信箱複製');
+      const code = m[1];
+      const c = loadCfg();
+      if (c.acct) { const { acct, pwd } = findAcctPwd(); if (acct && !acct.value) nativeSet(acct, c.acct); if (pwd && !pwd.value && c.pwd) nativeSet(pwd, dec(c.pwd)); }
+      const box = findCodeInput();
+      if (!box) return msg(`驗證碼 ${code}：✘ 找不到驗證碼欄位，請自己貼上（截圖給我修）`);
+      nativeSet(box, code);
+      dbg('驗證碼欄', box);
+      await sleep(250);
+      const ok = $q('button,input[type=button],input[type=submit],a').filter(shown)
+        .find(e => /^(登入|確認|確定|驗證|送出|登入系統)$/.test(norm(e.value || e.textContent)));
+      GM_setValue(NAV_KEY, JSON.stringify({ t: Date.now(), step: 'tab' }));
+      if (ok) { msg(`✔ 驗證碼 ${code} 已填入，登入中…`); ok.click(); }
+      else msg(`✔ 驗證碼 ${code} 已填入，請按頁面上的登入`);
+    };
+    if (!MOBILE) b.querySelector('#gql-btn').onclick = go;
+    b.querySelector('#gql-code').onclick = pasteCode;
     b.querySelector('#gql-cfg').onclick = openSettings;
-    document.addEventListener('keydown', e => {
+    if (!MOBILE) document.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !document.getElementById('gqs') && !document.querySelector('input[type=password]:focus')) { e.preventDefault(); go(); }
     });
     dbg('登入頁按鈕已建立');
