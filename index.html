@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v218</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v219</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3350,7 +3350,7 @@
     }
     // v213：辨識結果不直接建工單 → 只挑出「像圖號」「像地址」的候選，讓你勾選
     //   派工單上有一堆材料編號（1102050095…）、單位、規格，直接丟解析會變垃圾工單
-    function gqOcrCandidates(all) {
+    function gqOcrCandidates(all, loose) {   // loose：框選的小塊，不要求旁邊有「桿號」字樣
       const out = [], seen = new Set();
       const add = (kind, v, on) => { v = v.trim(); if (v && !seen.has(v)) { seen.add(v); out.push({ kind, v, on }); } };
       const flat = all.replace(/[ \t　]+/g, '');
@@ -3361,7 +3361,7 @@
       const lines = all.split(/[\r\n]+/).map(l => l.replace(/\s+/g, '').toUpperCase());
       const maps = [];
       lines.forEach((l, k) => {
-        if (!/桿號|桿|分歧|變壓器/.test(l) && !(k && /桿號|變壓器/.test(lines[k - 1]))) return;
+        if (!loose && !/桿號|桿|分歧|變壓器/.test(l) && !(k && /桿號|變壓器/.test(lines[k - 1]))) return;
         const r = /(?<![0-9A-Z])([A-Z]?)(\d{4})(?![0-9])/g; let q;
         while ((q = r.exec(l))) if (!maps.some(x => x.n === q[2])) maps[/接戶/.test(l) ? 'unshift' : 'push']({ p: q[1] || 'G', n: q[2] });
       });
@@ -3377,7 +3377,7 @@
       const grids = [...gs.values()].map(o => Object.assign(o, { sc: (o.jh ? 4 : 0) + (o.n > 1 ? 2 : 0) + (o.near ? 2 : 0) }))
         .sort((a, b) => (b.sc - a.sc) || (b.last - a.last));
       const mp0 = maps[0];
-      grids.forEach(o => add('圖號', (mp0 ? mp0.p + mp0.n : '') + o.g, false));
+      if (mp0) grids.forEach(o => add('圖號', mp0.p + mp0.n + o.g, false));   // 沒有圖號就不列單獨的座標碼（CE27 自己定不了位）
       if (mp0 && grids.length) { const best = out.find(c => c.v === mp0.p + mp0.n + grids[0].g); if (best) { best.on = true; best.kind = '接戶桿'; } }
       maps.slice(1).forEach(mp => grids.forEach(o => add('圖號', mp.p + mp.n + o.g, false)));
       // 地址：同一行有「路／街／大道」且後面有「號」
@@ -3408,7 +3408,10 @@
         '<div class="rv-ph" style="position:relative;flex:' + (land() ? '1.3' : '1') + ';min-height:0;min-width:0;overflow:hidden;background:#111;touch-action:none">' +
           '<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;will-change:transform">' +
           '<div class="rv-n" style="position:absolute;left:10px;top:10px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.6);color:#fff;font:800 14px sans-serif"></div>' +
+          '<div class="rv-box" style="position:absolute;display:none;border:3px solid #facc15;background:rgba(250,204,21,.15);pointer-events:none"></div>' +
+          '<div class="rv-hint" style="position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:none;padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.7);color:#fde047;font:700 13px sans-serif;white-space:nowrap">用手指框住桿號或地址（可先兩指放大）</div>' +
           '<div style="position:absolute;right:10px;top:10px;display:flex;gap:8px">' +
+            '<button class="rv-sel" style="height:46px;padding:0 14px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:800 15px/1 sans-serif">✂ 框選辨識</button>' +
             '<button class="rv-rl" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:700 22px/1 sans-serif">⟲</button>' +
             '<button class="rv-rr" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:700 22px/1 sans-serif">⟳</button>' +
           '</div>' +
@@ -3451,11 +3454,34 @@
       ov.querySelector('.rv-rl').onclick = () => rot(-90);
       ov.querySelector('.rv-rr').onclick = () => rot(90);
       // 手勢：兩指縮放、單指拖動（放大時）、雙擊放大／還原
+      // v219：✂ 框選辨識 — 框住一小塊（桿號、地址）→ 切下來放大再送辨識，手寫字準很多
+      let selMode = false, sel = null; const box = ph.querySelector('.rv-box'), hint = ph.querySelector('.rv-hint'), selBtn = ov.querySelector('.rv-sel');
+      const setSel = (on) => { selMode = on; selBtn.style.background = on ? '#ca8a04' : 'rgba(0,0,0,.6)'; hint.style.display = on ? '' : 'none'; if (!on) box.style.display = 'none'; };
+      selBtn.onclick = () => setSel(!selMode);
+      async function ocrRegion(x0, y0, x1, y1) {                     // 螢幕座標 → 圖片像素
+        const k = base * sc, ix0 = Math.max(0, (Math.min(x0, x1) - tx) / k), iy0 = Math.max(0, (Math.min(y0, y1) - ty) / k);
+        const ix1 = Math.min(W, (Math.max(x0, x1) - tx) / k), iy1 = Math.min(H, (Math.max(y0, y1) - ty) / k);
+        const w = ix1 - ix0, h = iy1 - iy0; if (w < 8 || h < 8) return;
+        const up = Math.max(1, Math.min(4, 1600 / Math.max(w, h)));    // 小塊放大到約 1600px 再辨識
+        const c = document.createElement('canvas'); c.width = Math.round(w * up); c.height = Math.round(h * up);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high';
+        g.drawImage(img, ix0, iy0, w, h, 0, 0, c.width, c.height);
+        gqTip('🔍 辨識框選範圍…', 0);
+        let txt = ''; try { txt = await gqOcrOne(c.toDataURL('image/jpeg', 0.9)); } catch (er) { gqTip('', 1); gqAlert('辨識失敗：' + er.message); return; }
+        gqTip('', 1); save();
+        const it = items[cur], cs = gqOcrCandidates(txt, true), got = [];
+        cs.forEach(cn => { const i = it.cands.findIndex(x => x.v === cn.v); if (i >= 0) { it.chk[i] = true; got.push(cn.v); } else { it.cands.unshift(Object.assign(cn, { kind: '框選' })); it.chk.unshift(true); got.push(cn.v); } });
+        if (!got.length) { const one = txt.replace(/\s+/g, ' ').trim().slice(0, 40); if (one) it.own = one; gqTip(one ? '沒認出圖號／地址格式，原文放進輸入欄，改一下就好' : '框選範圍沒辨識到字', 3000); }
+        else gqTip('✔ 框選認出：' + got.join('、'), 3000);
+        render(); setSel(false);
+      }
       const P = new Map(); let pinch = null, pan = null, lastTap = 0;
       ph.addEventListener('pointerdown', (e) => {
         if (e.target.closest('button')) return;
         ph.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const r = ph.getBoundingClientRect();
+        if (selMode && P.size === 1) { sel = { x0: e.clientX - r.left, y0: e.clientY - r.top }; box.style.display = 'none'; return; }
+        if (selMode && P.size === 2) { sel = null; box.style.display = 'none'; }
         if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, tx, ty }; pan = null; }
         else if (P.size === 1) {
           const now = Date.now();
@@ -3465,10 +3491,15 @@
       });
       ph.addEventListener('pointermove', (e) => {
         if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (selMode && sel && P.size === 1) { const r = ph.getBoundingClientRect(); sel.x1 = e.clientX - r.left; sel.y1 = e.clientY - r.top; Object.assign(box.style, { display: '', left: Math.min(sel.x0, sel.x1) + 'px', top: Math.min(sel.y0, sel.y1) + 'px', width: Math.abs(sel.x1 - sel.x0) + 'px', height: Math.abs(sel.y1 - sel.y0) + 'px' }); return; }
         if (pinch && P.size >= 2) { const [a, b] = [...P.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); sc = pinch.s; tx = pinch.tx; ty = pinch.ty; zoomAt(pinch.s * d / pinch.d, pinch.cx, pinch.cy); apply(); }
         else if (pan && sc > 1) { tx = pan.tx + e.clientX - pan.x; ty = pan.ty + e.clientY - pan.y; apply(); }
       });
-      const up = (e) => { P.delete(e.pointerId); if (P.size < 2) pinch = null; if (!P.size) { pan = null; clamp(); apply(); } };
+      const up = (e) => {
+        P.delete(e.pointerId); if (P.size < 2) pinch = null;
+        if (selMode && sel && sel.x1 != null && !P.size) { const q = sel; sel = null; if (Math.abs(q.x1 - q.x0) > 12 && Math.abs(q.y1 - q.y0) > 12) { ocrRegion(q.x0, q.y0, q.x1, q.y1); return; } }
+        if (!P.size) { sel = null; pan = null; clamp(); apply(); }
+      };
       ph.addEventListener('pointerup', up); ph.addEventListener('pointercancel', up);
       render(); showImg();
     }
@@ -6297,6 +6328,7 @@
       });
       ov.addEventListener('pointermove', (e) => {
         if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (selMode && sel && P.size === 1) { const r = ph.getBoundingClientRect(); sel.x1 = e.clientX - r.left; sel.y1 = e.clientY - r.top; Object.assign(box.style, { display: '', left: Math.min(sel.x0, sel.x1) + 'px', top: Math.min(sel.y0, sel.y1) + 'px', width: Math.abs(sel.x1 - sel.x0) + 'px', height: Math.abs(sel.y1 - sel.y0) + 'px' }); return; }
         if (pinch && P.size >= 2) {
           const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
           s = pinch.s; tx = pinch.tx + (cx - pinch.cx); ty = pinch.ty + (cy - pinch.cy); zoomAt(pinch.s * d / pinch.d, cx, cy); moved = true; apply(false);
