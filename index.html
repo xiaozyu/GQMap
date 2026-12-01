@@ -506,7 +506,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v208</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v209</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -1017,9 +1017,7 @@
         const q = new URLSearchParams(location.search), txt = ['title', 'text', 'url'].map(k => q.get(k) || '').join(' ').trim();
         if (!txt) return;
         history.replaceState(null, '', location.pathname);          // 清掉網址參數，重新整理才不會又加一次
-        if (gqParseMapCoords(txt)) processAndSaveTaskInput(txt, null, 'G');
-        else if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(txt)) alert('這是 Google 地圖短網址，裡面沒有座標。\n請在 Google 地圖長按位置 → 複製上面的座標（例如 24.17935, 120.56620）貼進來。');
-        else processAndSaveTaskInput(txt, null, 'G');
+        processAndSaveTaskInput(txt, null, 'G');                   // 座標、完整網址、短網址、地址都在裡面分流
       } catch (e) { console.warn('share', e); }
     }, 1200);
 
@@ -3253,6 +3251,37 @@
       for (const p of pats) { const m = s.match(p); if (m) { const lat = +m[1], lng = +m[2]; if (lat > 21 && lat < 26.5 && lng > 118 && lng < 123) return { lat, lng }; } }
       return null;
     }
+    // v209：Google 地圖短網址（maps.app.goo.gl）→ 交給「自己的 Google Apps Script」展開，從展開後的網址抓座標
+    //   瀏覽器不能自己跟著短網址跳轉（跨網域限制）；Garmin 這類原生 App 可以。Apps Script 跑在 Google 伺服器上，沒有這個限制
+    //   網址可在這裡改，或在 localStorage 設 tpc_short_api 覆蓋
+    const GQ_SHORT_API_DEFAULT = '';
+    const gqShortApi = () => (localStorage.getItem('tpc_short_api') || GQ_SHORT_API_DEFAULT).trim();
+    function gqTip(msg, ms) {
+      let t = document.getElementById('gq-tip');
+      if (!t) { t = document.createElement('div'); t.id = 'gq-tip'; t.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:99999;background:rgba(15,23,42,.94);color:#e2e8f0;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:8px 16px;font:700 14px/1.4 sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.4);pointer-events:none;max-width:90vw;text-align:center'; document.body.appendChild(t); }
+      t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); if (ms !== 0) t._h = setTimeout(() => { t.style.display = 'none'; }, ms || 2500);
+    }
+    const GQ_SHORT_RE = /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\/\S+/;
+    async function gqResolveShortMap(u) {
+      const api = gqShortApi(); if (!api) return null;
+      try {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
+        const r = await fetch(api + (api.includes('?') ? '&' : '?') + 'u=' + encodeURIComponent(u), { signal: ctl.signal }); clearTimeout(t);
+        const j = await r.json();
+        return gqParseMapCoords((j.url || '') + ' ' + (j.hint || ''));
+      } catch (e) { console.warn('short link', e); return null; }
+    }
+    async function gqAddFromShortLink(raw, targetIndex) {
+      const m = String(raw).match(GQ_SHORT_RE); if (!m) return false;
+      gqTip('📍 解析 Google 地圖短網址中…', 0);
+      const ll = await gqResolveShortMap(m[0]);
+      if (ll) { gqTip('✔ 已取得座標', 1500); return gqAddCoordTask(raw, ll, targetIndex); }
+      const rest = String(raw).replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (rest && /[路街巷段號弄]/.test(rest)) { gqTip('短網址解不開，改用地址定位', 2500); return processAndSaveTaskInput(rest, targetIndex, 'G'); }
+      gqTip('', 1);
+      await gqAlert((gqShortApi() ? '短網址解不開（展開服務沒回應）。' : '還沒設定短網址展開服務。') + '\n可以在 Google 地圖長按位置 → 複製上面的座標（例如 24.17935, 120.56620）貼進來。');
+      return false;
+    }
     async function gqAddCoordTask(raw, ll, targetIndex) {
       const isEditing = (targetIndex !== null && targetIndex >= 0 && targetIndex < tasks.length);
       const name = String(raw).replace(/https?:\/\/\S+/g, ' ').replace(/(2[1-6]\.\d{4,})\s*[,，]\s*(1[12]\d\.\d{4,})/g, ' ').replace(/\s+/g, ' ').trim();
@@ -3270,6 +3299,7 @@
     async function processAndSaveTaskInput(rawInput, targetIndex = null, activePrefix = 'G') {
       if (!rawInput || !rawInput.trim()) return false;
       { const ll = gqParseMapCoords(rawInput); if (ll) return gqAddCoordTask(rawInput, ll, targetIndex); }
+      if (GQ_SHORT_RE.test(rawInput)) return gqAddFromShortLink(rawInput, targetIndex);
 
       const isEditing = (targetIndex !== null && targetIndex >= 0 && targetIndex < tasks.length);
       const oldTask = isEditing ? tasks[targetIndex] : null;
