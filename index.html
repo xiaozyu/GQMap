@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v220</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v221</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3829,7 +3829,7 @@
         const timeBadgeHtml = t.time ? `<span class="task-time-badge">${t.time}</span>` : '<span class="task-time-badge" style="opacity:0.2;">--:--</span>';
         const cleanNote = cleanAndFixAddress(t.note || '');
         const displayTitle = (t.code === '📍地址導航') ? cleanNote : t.code;
-        const surv = (t.code !== '📍地址導航' && poleDbReady) ? (poleSurveyed(t.code) ? '<span title="台電實測座標" style="color:#22c55e;font-weight:800">✓實測</span> ' : '<span title="資料庫沒有這支桿，位置依編號推算（可能差幾十公尺）" style="color:#f59e0b;font-weight:800">≈推算</span> ') : '';
+        const surv = (t.code !== '📍地址導航' && poleDbReady) ? (poleSurveyed(t.code) ? '' : '<span title="台電資料沒有這支桿，位置依編號推算（可能差幾十公尺）" style="color:#f59e0b;font-weight:800">≈</span>') : '';
         const displayDesc = surv + (isND ? `ND ${cleanNote || '施工地點'}` : (cleanNote || '施工地點'));
 
         const isAddr = (t.code === '📍地址導航');
