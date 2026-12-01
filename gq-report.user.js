@@ -2,7 +2,7 @@
 // @name         巨擎快速報工
 // @author       巨擎水電工程行
 // @namespace    giant-nav
-// @version      3.5
+// @version      3.6
 // @description  登入後自動開到預定報工新增；只輸入 施工號碼／施工地點／時段，其餘自動帶入。不自動存檔。
 // @match        https://service.taipower.com.tw/ndcis/*
 // @grant        GM_setValue
@@ -144,7 +144,7 @@
     let subYChar = code[6]; if (subYChar > 'E') subYChar = 'A';
     const subX = subXChar.charCodeAt(0) - 65, subY = subYChar.charCodeAt(0) - 65;
     let offsetX = 0, offsetY = 0;
-    if (code.length >= 11) { offsetX = parseInt(code.substring(7, 9), 10); offsetY = parseInt(code.substring(9, 11), 10); }
+    if (code.length >= 11) { offsetX = parseInt(code[7], 10) * 10 + parseInt(code[9], 10); offsetY = parseInt(code[8], 10) * 10 + parseInt(code[10], 10); }   // 後 4 碼交錯：X十 Y十 X個 Y個
     else { offsetX = parseInt(code[7], 10) * 10 + 5; offsetY = parseInt(code[8], 10) * 10 + 5; }
     if ([x_800, y_500, offsetX, offsetY].some(isNaN)) return null;
     return [baseX + x_800 * 800 + subX * 100 + offsetX, baseY + y_500 * 500 + subY * 100 + offsetY];

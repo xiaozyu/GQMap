@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v217</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v218</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -859,8 +859,10 @@
 
       let offsetX = 0, offsetY = 0;
       if (code.length >= 11) {
-        offsetX = parseInt(code.substring(7, 9), 10);
-        offsetY = parseInt(code.substring(9, 11), 10);
+        // v218：後 4 碼是「X十位 Y十位 X個位 Y個位」交錯排列（GD0925 = X 02m、Y 95m），截掉後兩碼就是 9 碼短圖號 GD09
+        //   以前當成 XXYY（X 09m、Y 25m）→ Y 差到 70m；用台電圖面上 GD0925／GD3911／FD6989／GD13 的相對位置驗證過
+        offsetX = parseInt(code[7], 10) * 10 + parseInt(code[9], 10);
+        offsetY = parseInt(code[8], 10) * 10 + parseInt(code[10], 10);
       } else if (code.length >= 9) {
         offsetX = parseInt(code[7], 10) * 10 + 5;
         offsetY = parseInt(code[8], 10) * 10 + 5;
