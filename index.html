@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v222</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v223</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3415,107 +3415,136 @@
       strokes.forEach(st => { g.beginPath(); st.forEach(([x, y], i) => { const X = (x - x0 + pad) * k, Y = (y - y0 + pad) * k; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); if (st.length === 1) g.lineTo((st[0][0] - x0 + pad) * k + 0.1, (st[0][1] - y0 + pad) * k); g.stroke(); });
       return c.toDataURL('image/jpeg', 0.92);
     }
+    // v223：先用筆跡向量直接辨識（Google 手寫輸入法服務，約 0.3 秒），失敗才把筆跡畫成圖片送 Apps Script
+    async function gqInkRecog(strokes, W, H) {
+      const ink = strokes.map(st => [st.map(p => Math.round(p[0])), st.map(p => Math.round(p[1])), st.map(p => Math.round(p[2] || 0))]);
+      const req = (lang) => ({ writing_guide: { writing_area_width: Math.round(W), writing_area_height: Math.round(H) }, ink, language: lang });
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 4000);
+      try {
+        const r = await fetch('https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ options: 'enable_pre_space', requests: [req('en'), req('zh_TW')] }), signal: ctl.signal });
+        const j = await r.json(); if (j[0] !== 'SUCCESS') return null;
+        const en = (j[1][0] && j[1][0][1]) || [], zh = (j[1][1] && j[1][1][1]) || [];
+        for (const c of en.slice(0, 6)) { const p = gqParseHand(c); if (p.code) return p.line; }   // 英數候選裡有像圖號的就用
+        for (const c of zh.slice(0, 4)) { const p = gqParseHand(c); if (p.code || /[路街巷號段]/.test(c)) return p.line || c; }
+        return (zh[0] || en[0] || '').trim() || null;
+      } catch (e) { return null; } finally { clearTimeout(tm); }
+    }
     async function gqHandRecog(it) {
       if (!it.strokes.length) return;
-      const sig = JSON.stringify(it.strokes).length + ':' + it.strokes.length; if (it.sig === sig && it.text) return; it.sig = sig;
-      const img = gqStrokesImg(it.strokes); if (!img) return;
-      it.busy = true; it.err = '';
-      try { const raw = await gqOcrOne(img); const p = gqParseHand(raw); it.raw = raw; if (!it.edited) it.text = p.line || raw.replace(/\s+/g, ' ').trim(); }
-      catch (e) { it.err = e.message; }
+      const sig = it.strokes.reduce((n, s) => n + s.length, 0) + ':' + it.strokes.length; if (it.sig === sig && it.text) return; it.sig = sig;
+      it.busy = true; it.err = ''; if (it.onDone) it.onDone();
+      let line = await gqInkRecog(it.strokes, it.padW || 1000, it.padH || 600);
+      if (!line) {
+        const img = gqStrokesImg(it.strokes);
+        if (img) { try { const raw = await gqOcrOne(img); line = gqParseHand(raw).line || raw.replace(/\s+/g, ' ').trim(); } catch (e) { it.err = e.message; } }
+      }
+      if (line && !it.edited) it.text = line;
       it.busy = false; if (it.onDone) it.onDone();
     }
+    // v223：直接寫在照片上 — 手指／筆寫字，兩指縮放拖動；有用 S Pen 時改成「筆寫字、單指拖照片」
     function gqShotFlow(items) {
-      const land = () => innerWidth > innerHeight;
       const ov = document.createElement('div');
-      ov.style.cssText = 'position:fixed;inset:0;z-index:5500;background:#0b0f19;display:flex;flex-direction:' + (land() ? 'row' : 'column') + ';touch-action:none;user-select:none';
+      ov.style.cssText = 'position:fixed;inset:0;z-index:5500;background:#0b0f19;display:flex;flex-direction:column;touch-action:none;user-select:none';
       const btn = 'border:none;border-radius:12px;font:800 16px sans-serif;color:#fff;height:48px;padding:0 12px';
+      const rb = 'height:44px;border-radius:22px;border:none;background:rgba(0,0,0,.65);color:#fff;font:800 15px/1 sans-serif;padding:0 14px';
       ov.innerHTML =
-        '<div class="sf-ph" style="position:relative;flex:' + (land() ? '1.4' : '1.25') + ';min-height:0;min-width:0;overflow:hidden;background:#111">' +
+        '<div class="sf-ph" style="position:relative;flex:1;min-height:0;overflow:hidden;background:#111">' +
           '<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;will-change:transform">' +
-          '<div class="sf-n" style="position:absolute;left:10px;top:10px;padding:5px 12px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font:800 15px sans-serif"></div>' +
-          '<div style="position:absolute;right:10px;top:10px;display:flex;gap:8px">' +
-            '<button class="sf-rl" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.65);color:#fff;font:700 22px/1 sans-serif">⟲</button>' +
-            '<button class="sf-rr" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.65);color:#fff;font:700 22px/1 sans-serif">⟳</button>' +
-          '</div>' +
+          '<canvas class="sf-ink" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>' +
+          '<div style="position:absolute;left:8px;top:8px;display:flex;gap:6px"><div class="sf-n" style="' + rb + ';display:flex;align-items:center"></div><button class="sf-mode" style="' + rb + '"></button></div>' +
+          '<div style="position:absolute;right:8px;top:8px;display:flex;gap:6px"><button class="sf-rl" style="' + rb + ';width:44px;padding:0;font-size:20px">⟲</button><button class="sf-rr" style="' + rb + ';width:44px;padding:0;font-size:20px">⟳</button></div>' +
+          '<div class="sf-hint" style="position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:6px 14px;border-radius:12px;background:rgba(0,0,0,.7);color:#fde047;font:800 14px sans-serif;white-space:nowrap;pointer-events:none"></div>' +
         '</div>' +
-        '<div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px;background:#0f172a;border-' + (land() ? 'left' : 'top') + ':1px solid #334155">' +
-          '<div style="display:flex;gap:6px;align-items:center"><span class="sf-st" style="color:#94a3b8;font:700 12px sans-serif;white-space:nowrap">辨識：</span>' +
-            '<input class="sf-tx" placeholder="寫完自動辨識，也可以直接打字" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 18px sans-serif;padding:8px;user-select:text"></div>' +
-          '<div style="position:relative;flex:1;min-height:110px">' +
-            '<canvas class="sf-pad" style="position:absolute;inset:0;width:100%;height:100%;background:#fff;border-radius:12px;touch-action:none"></canvas>' +
-            '<div class="sf-hint" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font:800 20px sans-serif;pointer-events:none;text-align:center">在這裡手寫：圖號 時間<br><span style="font-size:15px">例 4637CE27 0810</span></div>' +
-          '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:6px;padding:8px;background:#0f172a;border-top:1px solid #334155">' +
+          '<div style="display:flex;gap:6px;align-items:center"><span class="sf-st" style="color:#94a3b8;font:700 12px sans-serif;white-space:nowrap;min-width:44px">辨識：</span>' +
+            '<input class="sf-tx" placeholder="直接在照片上寫，或打字" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 18px sans-serif;padding:8px;user-select:text"></div>' +
           '<div style="display:flex;gap:6px">' +
             '<button class="sf-x" style="' + btn + ';background:transparent;border:1px solid #475569">✕</button>' +
-            '<button class="sf-clr" style="' + btn + ';background:#475569;flex:1">清除</button>' +
+            '<button class="sf-clr" style="' + btn + ';background:#475569;flex:1">擦掉</button>' +
             '<button class="sf-prev" style="' + btn + ';background:#334155;flex:1">◀</button>' +
             '<button class="sf-next" style="' + btn + ';background:#2563eb;flex:2">下一張 ▶</button>' +
           '</div>' +
         '</div>';
       document.body.appendChild(ov);
-      const ph = ov.querySelector('.sf-ph'), img = ph.querySelector('img'), pad = ov.querySelector('.sf-pad'), tx = ov.querySelector('.sf-tx'), st = ov.querySelector('.sf-st'), hint = ov.querySelector('.sf-hint');
-      let cur = 0, W = 1, H = 1, base = 1, sc = 1, ox = 0, oy = 0;
+      const ph = ov.querySelector('.sf-ph'), img = ph.querySelector('img'), cv = ov.querySelector('.sf-ink'), g = cv.getContext('2d');
+      const tx = ov.querySelector('.sf-tx'), st = ov.querySelector('.sf-st'), hint = ov.querySelector('.sf-hint'), modeBtn = ov.querySelector('.sf-mode');
+      let cur = 0, W = 1, H = 1, base = 1, sc = 1, ox = 0, oy = 0, dpr = 1;
+      let penSeen = false, fingerWrite = true;               // 預設手指寫字；偵測到筆 → 筆寫字、手指拖照片
+      const setMode = () => { modeBtn.textContent = fingerWrite ? '✍ 手指寫字' : '✋ 手指移動'; hint.textContent = fingerWrite ? '單指寫字・兩指縮放／移動' : (penSeen ? '筆寫字・手指拖動／縮放' : '單指拖動・兩指縮放'); };
+      modeBtn.onclick = () => { fingerWrite = !fingerWrite; setMode(); };
       const fit = () => { base = Math.min(ph.clientWidth / W, ph.clientHeight / H); sc = 1; ox = (ph.clientWidth - W * base) / 2; oy = (ph.clientHeight - H * base) / 2; };
       const apply = () => { img.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + base * sc + ')'; };
       const clamp = () => { if (sc <= 1) { fit(); return; } const iw = W * base * sc, ih = H * base * sc, vw = ph.clientWidth, vh = ph.clientHeight; ox = iw <= vw ? (vw - iw) / 2 : Math.min(0, Math.max(vw - iw, ox)); oy = ih <= vh ? (vh - ih) / 2 : Math.min(0, Math.max(vh - ih, oy)); };
       const zoomAt = (ns, cx, cy) => { ns = Math.max(1, Math.min(8, ns)); const k = ns / sc; ox = cx - (cx - ox) * k; oy = cy - (cy - oy) * k; sc = ns; };
       async function showImg() { img.src = items[cur].url; await img.decode().catch(() => {}); W = img.naturalWidth || 1; H = img.naturalHeight || 1; fit(); apply(); }
-      // ---- 手寫板 ----
-      const g = pad.getContext('2d'); let dpr = 1;
-      function sizePad() { dpr = devicePixelRatio || 1; pad.width = pad.clientWidth * dpr; pad.height = pad.clientHeight * dpr; drawPad(); }
-      function drawPad() {
-        g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, pad.width, pad.height);
-        g.strokeStyle = '#111'; g.lineWidth = 4; g.lineCap = g.lineJoin = 'round';
-        items[cur].strokes.forEach(s => { g.beginPath(); s.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); if (s.length === 1) g.lineTo(s[0][0] + 0.1, s[0][1]); g.stroke(); });
-        hint.style.display = items[cur].strokes.length ? 'none' : 'flex';
+      function sizeInk() { dpr = devicePixelRatio || 1; cv.width = ph.clientWidth * dpr; cv.height = ph.clientHeight * dpr; drawInk(); }
+      function drawInk() {
+        g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.lineCap = g.lineJoin = 'round';
+        const ss = items[cur].strokes;
+        [['rgba(0,0,0,.55)', 9], ['#ff3b30', 5]].forEach(([c, w]) => { g.strokeStyle = c; g.lineWidth = w; ss.forEach(s => { g.beginPath(); s.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); if (s.length === 1) g.lineTo(s[0][0] + 0.1, s[0][1]); g.stroke(); }); });
       }
-      let penSeen = false, drawing = null, rt = 0;
-      pad.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'pen') penSeen = true; else if (penSeen && e.pointerType === 'touch') return;   // 有用筆就不吃手掌
-        pad.setPointerCapture(e.pointerId); const r = pad.getBoundingClientRect();
-        drawing = [[e.clientX - r.left, e.clientY - r.top]]; items[cur].strokes.push(drawing); clearTimeout(rt); drawPad();
-      });
-      pad.addEventListener('pointermove', (e) => { if (!drawing) return; const r = pad.getBoundingClientRect(); (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach(ev => drawing.push([ev.clientX - r.left, ev.clientY - r.top])); drawPad(); });
-      const endStroke = () => { if (!drawing) return; drawing = null; const it = items[cur]; it.edited = false; clearTimeout(rt); rt = setTimeout(() => { if (items[cur] === it) { st.textContent = '辨識中…'; } gqHandRecog(it); }, 900); };   // 停筆 0.9 秒自動辨識
-      pad.addEventListener('pointerup', endStroke); pad.addEventListener('pointercancel', endStroke);
+      let rt = 0, t0 = 0;
+      const scheduleRecog = () => { const it = items[cur]; it.edited = false; it.padW = ph.clientWidth; it.padH = ph.clientHeight; clearTimeout(rt); rt = setTimeout(() => gqHandRecog(it), 650); };
       tx.addEventListener('input', () => { items[cur].text = tx.value; items[cur].edited = true; });
       function render() {
         const it = items[cur], last = cur === items.length - 1;
         ov.querySelector('.sf-n').textContent = (cur + 1) + ' / ' + items.length;
-        tx.value = it.text || ''; st.textContent = it.busy ? '辨識中…' : (it.err ? '⚠ ' + it.err.slice(0, 20) : '辨識：');
+        tx.value = it.text || ''; st.textContent = it.busy ? '辨識中…' : (it.err ? '⚠ 失敗' : '辨識：');
         const nx = ov.querySelector('.sf-next'); nx.textContent = last ? '✔ 完成' : '下一張 ▶'; nx.style.background = last ? '#16a34a' : '#2563eb';
-        ov.querySelector('.sf-prev').disabled = !cur; ov.querySelector('.sf-prev').style.opacity = cur ? 1 : .4;
-        items.forEach(x => { x.onDone = () => { if (x === items[cur]) { if (!x.edited) tx.value = x.text || ''; st.textContent = x.err ? '⚠ 辨識失敗' : '辨識：'; } }; });
-        drawPad();
+        const pv = ov.querySelector('.sf-prev'); pv.disabled = !cur; pv.style.opacity = cur ? 1 : .4;
+        items.forEach(x => { x.onDone = () => { if (x !== items[cur]) return; if (!x.edited && !x.busy) tx.value = x.text || ''; st.textContent = x.busy ? '辨識中…' : (x.err ? '⚠ 失敗' : '辨識：'); }; });
+        drawInk(); setMode();
       }
       const go = (d) => { clearTimeout(rt); const it = items[cur]; if (it.strokes.length && !it.busy && !it.edited) gqHandRecog(it); cur += d; render(); showImg(); };
       ov.querySelector('.sf-prev').onclick = () => { if (cur) go(-1); };
       ov.querySelector('.sf-next').onclick = () => { if (cur < items.length - 1) go(1); else finish(); };
-      ov.querySelector('.sf-clr').onclick = () => { const it = items[cur]; it.strokes = []; it.text = ''; it.edited = false; it.sig = ''; tx.value = ''; drawPad(); };
+      ov.querySelector('.sf-clr').onclick = () => { const it = items[cur]; it.strokes = []; it.text = ''; it.edited = false; it.sig = ''; tx.value = ''; drawInk(); };
       ov.querySelector('.sf-x').onclick = async () => { if (await gqConfirm('放棄這 ' + items.length + ' 張照片？', { okText: '放棄' })) ov.remove(); };
       ov.querySelector('.sf-rl').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, -90); showImg(); };
       ov.querySelector('.sf-rr').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, 90); showImg(); };
       async function finish() {
-        const it = items[cur]; if (it.strokes.length && !it.edited) await gqHandRecog(it);
-        if (items.some(x => x.busy)) { gqTip('等辨識完成…', 0); while (items.some(x => x.busy)) await new Promise(r => setTimeout(r, 300)); gqTip('', 1); }
+        clearTimeout(rt); const it = items[cur]; if (it.strokes.length && !it.edited && !it.busy) await gqHandRecog(it);
+        if (items.some(x => x.busy)) { gqTip('等辨識完成…', 0); while (items.some(x => x.busy)) await new Promise(r => setTimeout(r, 200)); gqTip('', 1); }
         ov.remove(); gqShotSummary(items);
       }
-      // ---- 照片手勢：兩指縮放、拖動、雙擊放大 ----
-      const P = new Map(); let pinch = null, pan = null, lastTap = 0;
+      // ---- 手勢：寫字 / 拖動 / 兩指縮放（兩指中心移動＝拖動）----
+      const P = new Map(); let pinch = null, pan = null, stroke = null;
+      const pos = (e) => { const r = ph.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
       ph.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button')) return; ph.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY }); const r = ph.getBoundingClientRect();
-        if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, ox, oy }; pan = null; }
-        else if (P.size === 1) { const now = Date.now(); if (now - lastTap < 300) { if (sc > 1.05) fit(); else zoomAt(2.6, e.clientX - r.left, e.clientY - r.top); clamp(); apply(); lastTap = 0; return; } lastTap = now; pan = { x: e.clientX, y: e.clientY, ox, oy }; }
+        if (e.target.closest('button')) return;
+        if (e.pointerType === 'pen' && !penSeen) { penSeen = true; fingerWrite = false; setMode(); }
+        ph.setPointerCapture(e.pointerId);
+        const writes = e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && fingerWrite);
+        if (e.pointerType === 'touch') P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (P.size >= 2) {                                      // 第二根手指進來 → 取消正在寫的那一筆，改縮放
+          if (stroke && stroke.touch) { items[cur].strokes.pop(); stroke = null; drawInk(); }
+          const [a, b] = [...P.values()], r = ph.getBoundingClientRect();
+          pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, ox, oy }; pan = null; return;
+        }
+        if (writes) {
+          if (!t0) t0 = Date.now(); const [x, y] = pos(e);
+          stroke = { id: e.pointerId, touch: e.pointerType === 'touch', pts: [[x, y, Date.now() - t0]] }; items[cur].strokes.push(stroke.pts); clearTimeout(rt); drawInk();
+        } else pan = { id: e.pointerId, x: e.clientX, y: e.clientY, ox, oy };
       });
       ph.addEventListener('pointermove', (e) => {
-        if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (pinch && P.size >= 2) { const [a, b] = [...P.values()]; sc = pinch.s; ox = pinch.ox; oy = pinch.oy; zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, pinch.cx, pinch.cy); apply(); }
-        else if (pan && sc > 1) { ox = pan.ox + e.clientX - pan.x; oy = pan.oy + e.clientY - pan.y; apply(); }
+        if (P.has(e.pointerId)) P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinch && P.size >= 2) {
+          const [a, b] = [...P.values()], r = ph.getBoundingClientRect(), cx = (a.x + b.x) / 2 - r.left, cy = (a.y + b.y) / 2 - r.top;
+          sc = pinch.s; ox = pinch.ox + (cx - pinch.cx); oy = pinch.oy + (cy - pinch.cy);
+          zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, cx, cy); apply(); return;
+        }
+        if (stroke && stroke.id === e.pointerId) { (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach(ev => { const [x, y] = pos(ev); stroke.pts.push([x, y, Date.now() - t0]); }); drawInk(); return; }
+        if (pan && pan.id === e.pointerId) { ox = pan.ox + e.clientX - pan.x; oy = pan.oy + e.clientY - pan.y; apply(); }
       });
-      const up = (e) => { P.delete(e.pointerId); if (P.size < 2) pinch = null; if (!P.size) { pan = null; clamp(); apply(); } };
+      const up = (e) => {
+        P.delete(e.pointerId);
+        if (stroke && stroke.id === e.pointerId) { stroke = null; scheduleRecog(); }
+        if (P.size < 2 && pinch) { pinch = null; clamp(); apply(); }
+        if (pan && pan.id === e.pointerId) { pan = null; clamp(); apply(); }
+      };
       ph.addEventListener('pointerup', up); ph.addEventListener('pointercancel', up);
-      requestAnimationFrame(() => { sizePad(); render(); showImg(); });
-      addEventListener('resize', () => { if (document.body.contains(ov)) { sizePad(); fit(); apply(); } });
+      requestAnimationFrame(() => { sizeInk(); render(); showImg(); });
+      addEventListener('resize', () => { if (document.body.contains(ov)) { sizeInk(); fit(); apply(); } });
     }
     // 最後一頁：全部列出來，可以改字，再一次加入
     function gqShotSummary(items) {
