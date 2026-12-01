@@ -293,6 +293,8 @@
       border-radius: 8px !important; white-space: nowrap !important; box-shadow: var(--sh-1) !important; cursor: pointer !important; pointer-events: auto !important;
     }
     .user-loc-label:active { background: #0284c7 !important; color: #fff !important; }
+    .user-loc-label .acc { color: #7dd3fc; font-weight: 700; margin-left: 4px; }
+    .user-loc-label .acc.bad { color: #fb923c; }
     .case-label-large {
       background: rgba(8,13,26,.92) !important; border: 1.5px solid var(--blue-d) !important; color: #fff !important;
       font-size: 12px !important; font-weight: 700 !important; padding: 3px 8px !important; border-radius: 8px !important;
@@ -489,7 +491,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v204</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v206</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -959,27 +961,52 @@
       return cleaned;
     }
 
+    // v204：反查路名。OSM 鄉下的小巷常常沒有掛在建物上 → 第一次只回「大肚區」
+    //   1) zoom 18（建物）→ 沒路名再用 17（道路）→ 16，抓「最近的那條路」
+    //   2) 都沒有：只回行政區（不顯示村里）
+    const nomiQ = { last: 0 };
+    async function nomiReverse(lat, lng, zoom) {
+      const wait = 1100 - (Date.now() - nomiQ.last); if (wait > 0) await new Promise(r => setTimeout(r, wait));   // OSM 規定每秒最多 1 次
+      nomiQ.last = Date.now();
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=${zoom}&addressdetails=1`;
+      const resp = await fetch(url, { headers: { 'Accept-Language': 'zh-TW' } });
+      if (!resp.ok) return null;
+      return (await resp.json()).address || null;
+    }
     async function fetchCleanAddress(lat, lng) {
+      let area = '';
       try {
-        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
-        const resp = await fetch(url, { headers: { 'Accept-Language': 'zh-TW' } });
-        if (!resp.ok) return '';
-        const data = await resp.json();
-        const addr = data.address || {};
-
-        let road = addr.road || addr.street || '';
-        let suburb = addr.suburb || addr.neighbourhood || addr.village || addr.town || addr.city_district || '';
-        let houseNumber = addr.house_number ? `${addr.house_number}號` : '';
-
-        if (road) {
-          let res = `${road}${houseNumber}`;
-          return cleanAndFixAddress(res);
+        for (const z of [18, 17, 16]) {
+          const addr = await nomiReverse(lat, lng, z); if (!addr) continue;
+          const road = addr.road || addr.pedestrian || addr.footway || addr.path || addr.street || '';
+          if (!area) area = addr.suburb || addr.city_district || addr.town || addr.village || addr.neighbourhood || '';
+          if (road) return cleanAndFixAddress(`${road}${addr.house_number && z === 18 ? addr.house_number + '號' : ''}`);
         }
-        return suburb || '';
-      } catch (e) {
-        return '';
+      } catch (e) {}
+      return area || '';
+    }
+    // 開 App 時：今天的工單如果備註只有「大肚區」這種行政區，背景再查一次路名
+    async function refreshVagueNotes() {
+      const vague = (n) => !n || n === '施工地點' || /^[一-龥]{1,5}[區鄉鎮市](?:[一-龥]{1,4}[里村])?$/.test(n.trim());
+      for (const t of (tasks || []).slice()) {
+        if (!t || t.code === '📍地址導航' || t.manual || !vague(t.note)) continue;
+        const tw = taipowerToTWD67(sanitizeTaipowerCode(t.code)); if (!tw) continue;
+        const w = twd67ToWGS84(tw[0], tw[1]), road = await fetchCleanAddress(w.lat, w.lng);
+        if (road && road !== t.note && tasks.includes(t)) { t.note = road; saveTasks(); renderTasks(); }
       }
     }
+    setTimeout(() => { try { refreshVagueNotes(); } catch (e) {} }, 5000);
+    // v206：從 LINE／Google 地圖「分享」到巨擎導航（manifest 的 share_target 會帶 ?title=&text=&url= 進來）
+    setTimeout(() => {
+      try {
+        const q = new URLSearchParams(location.search), txt = ['title', 'text', 'url'].map(k => q.get(k) || '').join(' ').trim();
+        if (!txt) return;
+        history.replaceState(null, '', location.pathname);          // 清掉網址參數，重新整理才不會又加一次
+        if (gqParseMapCoords(txt)) processAndSaveTaskInput(txt, null, 'G');
+        else if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(txt)) alert('這是 Google 地圖短網址，裡面沒有座標。\n請在 Google 地圖長按位置 → 複製上面的座標（例如 24.17935, 120.56620）貼進來。');
+        else processAndSaveTaskInput(txt, null, 'G');
+      } catch (e) { console.warn('share', e); }
+    }, 1200);
 
     // ==================================================================
     //  ★ 中文地址定位：多層備援 + 快取 + 手動校正記憶
@@ -2901,7 +2928,7 @@
           ? (t.approx !== false && !t.manual
               ? '<div class="pop-warn">⚠ 約略位置，導航會用地址文字；可拖曳圖釘校正</div>'
               : '<div class="pop-hint">位置不準可拖曳圖釘校正</div>')
-          : '';
+          : '<div class="pop-hint">桿號是早年編的，跟實際桿位可能差幾十公尺；找桿以圖資上畫的桿位為準</div>';
         const navLat = taskNavByCoords(t) ? lat : 'null';
         const navLng = taskNavByCoords(t) ? lng : 'null';
 
@@ -3203,8 +3230,31 @@
 
     bindPrefixInputBehavior(manualCodeInput, prefixBadge);
 
+    // v206：Google 地圖網址／座標 → 直接變成一筆有精準座標的工單
+    //   支援 maps.google.com/maps?q=緯度,經度、…/@緯度,經度、!3d緯度!4d經度、直接貼「24.17935,120.56620」
+    function gqParseMapCoords(str) {
+      let s = String(str || ''); try { s = decodeURIComponent(s); } catch (e) {}
+      const pats = [/[?&](?:q|query|ll|destination|daddr|center)=(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{2,3}\.\d{3,})/, /@(-?\d{1,2}\.\d{3,}),(-?\d{2,3}\.\d{3,})/, /!3d(-?\d{1,2}\.\d+)!4d(-?\d{2,3}\.\d+)/, /(?:^|[^\d.])(2[1-6]\.\d{4,})\s*[,，]\s*(1[12]\d\.\d{4,})/];
+      for (const p of pats) { const m = s.match(p); if (m) { const lat = +m[1], lng = +m[2]; if (lat > 21 && lat < 26.5 && lng > 118 && lng < 123) return { lat, lng }; } }
+      return null;
+    }
+    async function gqAddCoordTask(raw, ll, targetIndex) {
+      const isEditing = (targetIndex !== null && targetIndex >= 0 && targetIndex < tasks.length);
+      const name = String(raw).replace(/https?:\/\/\S+/g, ' ').replace(/(2[1-6]\.\d{4,})\s*[,，]\s*(1[12]\d\.\d{4,})/g, ' ').replace(/\s+/g, ' ').trim();
+      const code = coordToPowerCode(ll.lat, ll.lng), okCode = /^[A-Z]\d{4}[A-H][A-E]\d{2}/.test(code) ? code.slice(0, 9) : '';
+      const t = { code: '📍地址導航', time: isEditing ? tasks[targetIndex].time : '', note: name || okCode || '分享的位置', isND: false, lat: ll.lat, lng: ll.lng, approx: false, manual: true };
+      if (isEditing) tasks[targetIndex] = t; else { tasks.push(t); targetIndex = tasks.length - 1; }
+      saveTasks(); renderTasks(true); selectTask(targetIndex, true, false);
+      if (!name) {                                    // 只有網址沒有名字：補上路名（圖號＋路名）
+        const road = await fetchCleanAddress(ll.lat, ll.lng);
+        if (road && tasks.includes(t)) { t.note = (okCode ? okCode + ' ' : '') + road; saveTasks(); renderTasks(); }
+      }
+      return true;
+    }
+
     async function processAndSaveTaskInput(rawInput, targetIndex = null, activePrefix = 'G') {
       if (!rawInput || !rawInput.trim()) return false;
+      { const ll = gqParseMapCoords(rawInput); if (ll) return gqAddCoordTask(rawInput, ll, targetIndex); }
 
       const isEditing = (targetIndex !== null && targetIndex >= 0 && targetIndex < tasks.length);
       const oldTask = isEditing ? tasks[targetIndex] : null;
@@ -6228,13 +6278,19 @@
       userMarker.setTooltipContent(`✅ 已複製 ${currentUserCode}`);
       setTimeout(() => {
         if (userMarker && currentUserCode) {
-          userMarker.setTooltipContent(`📍 ${currentUserCode}`);
+          userMarker.setTooltipContent(userLabelHtml = userLocLabel());
         }
       }, 1200);
     }
 
     let lastFix = null;
     let userFixAt = 0;
+    let currentUserAcc = 0, userLabelHtml = '';
+    function userLocLabel() {                                   // v203：圖號後面顯示 GPS 精度；超過 25 m 變橘色，代表這時候的位置不能全信
+      const a = Math.round(currentUserAcc || 0), bad = a > 25;
+      const show = a <= 10 ? a : Math.round(a / 5) * 5;          // 精度數字別一直跳：10 m 以上以 5 m 為單位
+      return `📍 ${currentUserCode}<span class="acc${bad ? ' bad' : ''}">±${show}m${bad ? ' 定位中' : ''}</span>`;
+    }
     function flyToUser() {                                      // 平滑飛到我的位置；縮太小（看到整個世界）時自動拉近到 17，已經比較近就維持目前縮放
       if (!userLatLng) return;
       try { map.flyTo(userLatLng, Math.max(map.getZoom(), 17), { duration: 0.9 }); } catch (e) { map.setView(userLatLng, Math.max(map.getZoom(), 17)); }
@@ -6247,19 +6303,22 @@
       userLatLng = [pos.coords.latitude, pos.coords.longitude];
       const prevCode = currentUserCode;
       currentUserCode = coordToPowerCode(userLatLng[0], userLatLng[1]);
-      const accuracy = Math.min(pos.coords.accuracy || 20, 120);
+      currentUserAcc = pos.coords.accuracy || 20;
+      const accuracy = Math.min(currentUserAcc, 120);
+      const accColor = currentUserAcc > 25 ? '#f97316' : '#3b82f6';
 
       if (userMarker) {
         userMarker.setLatLng(userLatLng);
-        if (currentUserCode !== prevCode) userMarker.setTooltipContent(`📍 ${currentUserCode}`);   // 圖號沒變就不更新文字
+        { const lb = userLocLabel(); if (lb !== userLabelHtml) userMarker.setTooltipContent(userLabelHtml = lb); }   // 圖號、精度都沒變就不更新文字
+        userCircle.setStyle({ color: accColor, fillColor: accColor });
         userCircle.setLatLng(userLatLng);
         userCircle.setRadius(accuracy);
       } else {
         userCircle = L.circle(userLatLng, {
           radius: accuracy,
-          color: '#3b82f6',
+          color: accColor,
           weight: 1,
-          fillColor: '#3b82f6',
+          fillColor: accColor,
           fillOpacity: 0.15,
           interactive: false
         }).addTo(map);
@@ -6277,7 +6336,7 @@
           interactive: true
         }).addTo(map);
 
-        const userTooltip = userMarker.bindTooltip(`📍 ${currentUserCode}`, {
+        const userTooltip = userMarker.bindTooltip(userLabelHtml = userLocLabel(), {
           permanent: true,
           direction: 'top',
           offset: [0, -10],
