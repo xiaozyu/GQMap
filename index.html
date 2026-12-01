@@ -403,7 +403,7 @@
 
     /* ---------- 手機打橫：左＝工單／操作，右＝整個高度都給地圖（不再自動收起工單）---------- */
     @media (orientation: landscape) and (max-height: 560px) {
-      html, body { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+      body { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; width: 100vw; height: 100dvh; }   /* v207：只有 body 排格子；以前 html 也是格子，body 被擠成左欄寬度，地圖寬度變 0 */
       .top-section { grid-column: 1; grid-row: 1; width: min(40vw, 380px); min-width: 280px; overflow-y: auto; overflow-x: hidden; padding: 3px 5px 2px; }
       .nav-action-bar { grid-column: 1; grid-row: 2; width: min(40vw, 380px); min-width: 280px; padding: 3px 6px 4px; }
       .map-container { grid-column: 2; grid-row: 1 / 3; border-top: none; border-left: 1px solid var(--line-2); min-height: 0; }
@@ -491,7 +491,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v206</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v207</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
