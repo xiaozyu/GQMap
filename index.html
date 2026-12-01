@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v214</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v215</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3364,60 +3364,119 @@
       }
       return out;
     }
-    // v214：每張照片一區 → 勾辨識到的圖號／地址建工單，或掛到現有工單；照片跟著工單同步給全班
+    // v215：一張一張確認 — 上半部看照片（兩指放大、雙擊放大、⟳ 轉方向），下半部勾圖號／打地址；左右切換上一張／下一張
+    async function gqRotUrl(u, deg) {
+      const img = new Image(); img.src = u; await img.decode();
+      const c = document.createElement('canvas'), w = img.naturalWidth, h = img.naturalHeight, r = ((deg % 360) + 360) % 360;
+      c.width = r % 180 ? h : w; c.height = r % 180 ? w : h;
+      const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.rotate(r * Math.PI / 180); g.drawImage(img, -w / 2, -h / 2);
+      let q = 0.82, out = c.toDataURL('image/jpeg', q); while (out.length > 900000 && q > 0.35) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
+      return out;
+    }
     function gqOcrReview(items) {
       const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      const opts = '<option value="">（建新工單，或只用上面勾的）</option>' + tasks.map((t, i) => '<option value="' + i + '">掛到 #' + (i + 1) + ' ' + esc((t.code === '📍地址導航' ? '' : t.code + ' ') + (t.note || '')).slice(0, 30) + '</option>').join('');
-      items.forEach(it => { it.cands = gqOcrCandidates(it.text || ''); });
-      const ov = document.createElement('div'); ov.className = 'gq-overlay';
-      ov.innerHTML = '<div class="gq-sheet" style="max-height:calc(100dvh - 32px);overflow-y:auto;max-width:520px">' +
-        '<div style="font-weight:800;font-size:17px;color:#38bdf8">📷 設計工單照片（' + items.length + ' 張）</div>' +
-        '<div style="color:#94a3b8;font-size:13px">照片會掛在工單上，同班的人點 🖼 就看得到原圖。</div>' +
-        items.map((it, k) => '<div data-it="' + k + '" style="border:1px solid rgba(148,163,184,.35);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px">' +
-          '<img src="' + it.url + '" style="width:100%;max-height:180px;object-fit:contain;background:#fff;border-radius:8px" onclick="gqPhotoViewUrl(this.src)">' +
-          (it.err ? '<div style="color:#f87171;font-size:13px">辨識失敗：' + esc(it.err) + '（照片照樣可以掛到工單）</div>' : '') +
-          it.cands.map((c, i) => '<label style="display:flex;align-items:center;gap:8px;font-size:15px"><input type="checkbox" data-c="' + i + '"' + (c.on ? ' checked' : '') + ' style="width:22px;height:22px"><span style="color:#94a3b8;font-size:12px;min-width:30px">' + c.kind + '</span><input type="text" data-e="' + i + '" value="' + esc(c.v) + '" style="flex:1;min-width:0;background:#0f172a;border:1px solid #334155;border-radius:6px;color:#facc15;font-size:16px;padding:6px"></label>').join('') +
-          (!it.err && !it.cands.length ? '<div style="color:#fbbf24;font-size:13px">沒認出圖號或地址（手寫字不準），可以掛到現有工單，或在下面打。</div>' : '') +
-          '<input type="text" data-own placeholder="自己打圖號或地址（可空白）" style="background:#0f172a;border:1px solid #334155;border-radius:6px;color:#facc15;font-size:16px;padding:8px">' +
-          '<select data-to style="background:#0f172a;border:1px solid #334155;border-radius:6px;color:#e2e8f0;font-size:15px;padding:8px">' + opts + '</select>' +
-          (it.text ? '<details><summary style="color:#94a3b8;font-size:13px">辨識原文</summary><textarea readonly style="width:100%;height:120px;background:#0f172a;border:1px solid #334155;border-radius:6px;color:#cbd5e1;font-size:12px;padding:6px">' + esc(it.text) + '</textarea></details>' : '') +
-          '</div>').join('') +
-        '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="gq-btn" data-k="x">取消</button><button class="gq-btn primary" data-k="ok">加入</button></div></div>';
+      items.forEach(it => { it.cands = gqOcrCandidates(it.text || ''); it.chk = it.cands.map(c => c.on); it.own = ''; it.to = ''; it.rot = 0; });
+      const land = () => innerWidth > innerHeight;
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;inset:0;z-index:5500;background:#0b0f19;display:flex;flex-direction:' + (land() ? 'row' : 'column') + ';touch-action:none';
+      ov.innerHTML =
+        '<div class="rv-ph" style="position:relative;flex:' + (land() ? '1.3' : '1') + ';min-height:0;min-width:0;overflow:hidden;background:#111;touch-action:none">' +
+          '<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;will-change:transform">' +
+          '<div class="rv-n" style="position:absolute;left:10px;top:10px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.6);color:#fff;font:800 14px sans-serif"></div>' +
+          '<div style="position:absolute;right:10px;top:10px;display:flex;gap:8px">' +
+            '<button class="rv-rl" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:700 22px/1 sans-serif">⟲</button>' +
+            '<button class="rv-rr" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:700 22px/1 sans-serif">⟳</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="rv-pn" style="flex:' + (land() ? '1' : '0 0 auto') + ';max-height:' + (land() ? '100%' : '52%') + ';overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:#0f172a;border-' + (land() ? 'left' : 'top') + ':1px solid #334155;touch-action:pan-y"></div>';
       document.body.appendChild(ov);
-      ov.querySelector('[data-k="x"]').onclick = () => ov.remove();
-      ov.querySelector('[data-k="ok"]').onclick = async () => {
-        const plan = items.map((it, k) => {
-          const box = ov.querySelector('[data-it="' + k + '"]');
-          const vals = [...box.querySelectorAll('input[data-c]:checked')].map(b => box.querySelector('[data-e="' + b.dataset.c + '"]').value.trim());
-          const own = box.querySelector('[data-own]').value.trim(); if (own) vals.push(own);
-          const to = box.querySelector('[data-to]').value;
-          return { url: it.url, vals: vals.filter(Boolean), to: to === '' ? null : tasks[+to] };
-        });
-        ov.remove();
-        let nT = 0, nP = 0;
-        for (const pl of plan) {
-          const targets = [];
-          if (pl.to) targets.push(pl.to);
-          for (const v of pl.vals) {
-            const before = new Set(tasks);
-            let ok = false; try { ok = await processAndSaveTaskInput(v, null, 'G'); } catch (e) {}
-            const fresh = tasks.filter(t => !before.has(t));
-            if (fresh.length) { nT += fresh.length; targets.push(...fresh); }
-            else { const key = v.replace(/\s/g, '').toUpperCase(); const ex = tasks.find(t => String(t.code || '').toUpperCase().startsWith(key) || (key.length > 4 && String(t.note || '').includes(v))); if (ex) targets.push(ex); }
-          }
-          if (!targets.length) {                                    // 什麼都沒勾 → 建一筆只有照片的工單（之後再用 📌 標點）
-            const t = { code: '📍地址導航', time: '', note: '設計工單照片', isND: false, lat: null, lng: null, approx: true, manual: false };
-            tasks.push(t); targets.push(t); nT++;
-          }
-          const pid = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-          try { await tdPut('photos', pid, pl.url); } catch (e) {}
-          tdCloudPhotoPut(pid, pl.url);
-          [...new Set(targets)].forEach(t => { t.photos = (t.photos || []).concat(pid); });
-          nP++;
-        }
-        saveTasks(); renderTasks(); try { window.syTaskPush && window.syTaskPush(); } catch (e) {}
-        gqTip('✔ ' + nP + ' 張照片已掛上工單' + (nT ? '（新增 ' + nT + ' 筆）' : ''), 3000);
+      const ph = ov.querySelector('.rv-ph'), img = ph.querySelector('img'), pn = ov.querySelector('.rv-pn');
+      let cur = 0, W = 1, H = 1, base = 1, sc = 1, tx = 0, ty = 0;
+      const fit = () => { base = Math.min(ph.clientWidth / W, ph.clientHeight / H); sc = 1; tx = (ph.clientWidth - W * base) / 2; ty = (ph.clientHeight - H * base) / 2; };
+      const apply = () => { img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + base * sc + ')'; };
+      const clamp = () => { if (sc <= 1) { fit(); return; } const iw = W * base * sc, ih = H * base * sc, vw = ph.clientWidth, vh = ph.clientHeight; tx = iw <= vw ? (vw - iw) / 2 : Math.min(0, Math.max(vw - iw, tx)); ty = ih <= vh ? (vh - ih) / 2 : Math.min(0, Math.max(vh - ih, ty)); };
+      const zoomAt = (ns, cx, cy) => { ns = Math.max(1, Math.min(8, ns)); const k = ns / sc; tx = cx - (cx - tx) * k; ty = cy - (cy - ty) * k; sc = ns; };
+      async function showImg() { img.src = items[cur].url; await img.decode().catch(() => {}); W = img.naturalWidth || 1; H = img.naturalHeight || 1; fit(); apply(); }
+      const save = () => {
+        const it = items[cur];
+        it.chk = it.cands.map((c, i) => { const b = pn.querySelector('[data-c="' + i + '"]'); const e = pn.querySelector('[data-e="' + i + '"]'); if (e) c.v = e.value; return b ? b.checked : false; });
+        const o = pn.querySelector('[data-own]'); if (o) it.own = o.value; const t = pn.querySelector('[data-to]'); if (t) it.to = t.value;
       };
+      const opts = (sel) => '<option value="">（建新工單，或只用上面勾的）</option>' + tasks.map((t, i) => '<option value="' + i + '"' + (String(i) === sel ? ' selected' : '') + '>掛到 #' + (i + 1) + ' ' + esc(((t.code === '📍地址導航' ? '' : t.code + ' ') + (t.note || '')).slice(0, 28)) + '</option>').join('');
+      function render() {
+        const it = items[cur], last = cur === items.length - 1;
+        ov.querySelector('.rv-n').textContent = (cur + 1) + ' / ' + items.length;
+        pn.innerHTML =
+          (it.err ? '<div style="color:#f87171;font-size:13px">辨識失敗：' + esc(it.err) + '（照片照樣可以掛）</div>' : '') +
+          it.cands.map((c, i) => '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-c="' + i + '"' + (it.chk[i] ? ' checked' : '') + ' style="width:24px;height:24px;flex:none"><span style="color:#94a3b8;font-size:12px;min-width:30px">' + c.kind + '</span><input type="text" data-e="' + i + '" value="' + esc(c.v) + '" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font-size:17px;padding:8px"></label>').join('') +
+          (!it.err && !it.cands.length ? '<div style="color:#fbbf24;font-size:13px">沒認出圖號或地址，看上面的照片自己打。</div>' : '') +
+          '<input type="text" data-own value="' + esc(it.own) + '" placeholder="看照片打圖號或地址（如 G4236BD50 / 中央路二段118號）" style="background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font-size:17px;padding:10px">' +
+          '<select data-to style="background:#020617;border:1px solid #334155;border-radius:8px;color:#e2e8f0;font-size:15px;padding:10px">' + opts(it.to) + '</select>' +
+          '<div style="display:flex;gap:8px;margin-top:2px">' +
+            '<button class="gq-btn" data-k="x" style="min-width:0;flex:0 0 auto;background:transparent">取消</button>' +
+            '<button class="gq-btn" data-k="prev" style="min-width:0;flex:1"' + (cur ? '' : ' disabled') + '>◀ 上一張</button>' +
+            '<button class="gq-btn ' + (last ? 'ok' : 'primary') + '" data-k="' + (last ? 'ok' : 'next') + '" style="min-width:0;flex:1.4">' + (last ? '✔ 完成加入' : '下一張 ▶') + '</button>' +
+          '</div>';
+        pn.querySelector('[data-k="x"]').onclick = async () => { if (await gqConfirm('放棄這 ' + items.length + ' 張照片？', { okText: '放棄' })) ov.remove(); };
+        pn.querySelector('[data-k="prev"]').onclick = () => { save(); cur--; render(); showImg(); };
+        const nx = pn.querySelector('[data-k="next"]'); if (nx) nx.onclick = () => { save(); cur++; render(); showImg(); };
+        const ok = pn.querySelector('[data-k="ok"]'); if (ok) ok.onclick = () => { save(); ov.remove(); gqOcrCommit(items); };
+      }
+      const rot = async (d) => { const it = items[cur]; gqTip('轉向中…', 0); try { it.url = await gqRotUrl(it.url, d); } catch (e) {} gqTip('', 1); showImg(); };
+      ov.querySelector('.rv-rl').onclick = () => rot(-90);
+      ov.querySelector('.rv-rr').onclick = () => rot(90);
+      // 手勢：兩指縮放、單指拖動（放大時）、雙擊放大／還原
+      const P = new Map(); let pinch = null, pan = null, lastTap = 0;
+      ph.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        ph.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const r = ph.getBoundingClientRect();
+        if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, tx, ty }; pan = null; }
+        else if (P.size === 1) {
+          const now = Date.now();
+          if (now - lastTap < 300) { if (sc > 1.05) fit(); else zoomAt(2.6, e.clientX - r.left, e.clientY - r.top); clamp(); apply(); lastTap = 0; return; }
+          lastTap = now; pan = { x: e.clientX, y: e.clientY, tx, ty };
+        }
+      });
+      ph.addEventListener('pointermove', (e) => {
+        if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinch && P.size >= 2) { const [a, b] = [...P.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); sc = pinch.s; tx = pinch.tx; ty = pinch.ty; zoomAt(pinch.s * d / pinch.d, pinch.cx, pinch.cy); apply(); }
+        else if (pan && sc > 1) { tx = pan.tx + e.clientX - pan.x; ty = pan.ty + e.clientY - pan.y; apply(); }
+      });
+      const up = (e) => { P.delete(e.pointerId); if (P.size < 2) pinch = null; if (!P.size) { pan = null; clamp(); apply(); } };
+      ph.addEventListener('pointerup', up); ph.addEventListener('pointercancel', up);
+      render(); showImg();
+    }
+    async function gqOcrCommit(items) {
+      let nT = 0, nP = 0;
+      for (const it of items) {
+        const vals = it.cands.filter((c, i) => it.chk[i]).map(c => String(c.v).trim());
+        if (it.own.trim()) vals.push(it.own.trim());
+        const targets = [];
+        if (it.to !== '' && tasks[+it.to]) targets.push(tasks[+it.to]);
+        for (const v of vals.filter(Boolean)) {
+          const key0 = v.replace(/\s/g, '').toUpperCase();
+          const dup = tasks.find(t => String(t.code || '').toUpperCase().startsWith(key0) || (key0.length > 4 && String(t.note || '').replace(/\s/g, '').includes(v.replace(/\s/g, ''))));
+          if (dup) { targets.push(dup); continue; }                // 今天已經有這筆 → 照片掛上去就好，不重複建
+          gqTip('📷 加入中… ' + v, 0);
+          const before = new Set(tasks);
+          try { await processAndSaveTaskInput(v, null, 'G'); } catch (e) {}
+          const fresh = tasks.filter(t => !before.has(t));
+          if (fresh.length) { nT += fresh.length; targets.push(...fresh); }
+          else { const key = v.replace(/\s/g, '').toUpperCase(); const ex = tasks.find(t => String(t.code || '').toUpperCase().startsWith(key) || (key.length > 4 && String(t.note || '').includes(v))); if (ex) targets.push(ex); }
+        }
+        if (!targets.length) {                                      // 什麼都沒選 → 建一筆只有照片的工單（之後再用 📌 標點）
+          const t = { code: '📍地址導航', time: '', note: '設計工單照片', isND: false, lat: null, lng: null, approx: true, manual: false };
+          tasks.push(t); targets.push(t); nT++;
+        }
+        const pid = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        try { await tdPut('photos', pid, it.url); } catch (e) {}
+        tdCloudPhotoPut(pid, it.url);
+        [...new Set(targets)].forEach(t => { t.photos = (t.photos || []).concat(pid); });
+        nP++;
+      }
+      saveTasks(); renderTasks(); try { window.syTaskPush && window.syTaskPush(); } catch (e) {}
+      gqTip('✔ ' + nP + ' 張照片已掛上工單' + (nT ? '（新增 ' + nT + ' 筆）' : ''), 3000);
     }
     window.gqPhotoViewUrl = (u) => {                                    // 確認畫面裡點縮圖：先暫存再用同一個檢視器
       const pid = 'tmp_view'; tdPut('photos', pid, u).then(() => gqPhotoView([pid], 0)).catch(() => {});
