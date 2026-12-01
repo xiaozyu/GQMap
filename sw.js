@@ -1,6 +1,6 @@
 // 每次改版把版號 +1,舊快取會自動清掉
-const CACHE_NAME = 'gq-nav-v6';
-const APP_SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const CACHE_NAME = 'gq-nav-v7';
+const APP_SHELL = ['./', './index.html', './manifest.json', './data/poles.txt', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 // 程式庫與圖釘圖示（版本固定的檔案）：也存一份，沒訊號時 App 才打得開。地圖圖磚、路線 API 一律不存。
 const LIB_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'raw.githubusercontent.com', 'www.gstatic.com'];
 

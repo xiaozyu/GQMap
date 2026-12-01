@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v219</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v220</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -837,6 +837,25 @@
       return arr.join('');
     }
 
+    // v220：台電開放資料（臺中市電桿坐標及桿號 d077010）的實測座標 — 編號和實際位置常差幾十公尺（桿子移位、沿用舊號）
+    //   data/poles.txt：每行「圖幅|後綴,圖內X,圖內Y」（TWD67，相對圖幅西南角，公尺）；只收巨擎圖資範圍的海線圖幅
+    const POLE_DB = new Map(); let poleDbReady = false;
+    const poleKey = (c) => { c = sanitizeTaipowerCode(c); return /^[A-Z]\d{4}[A-H][A-E]\d{2}(\d{2})?/.test(c) ? c.match(/^[A-Z]\d{4}[A-H][A-E]\d{2}(\d{2})?/)[0] : ''; };
+    const poleHit = (c) => { const k = poleKey(c); return POLE_DB.get(k) || (k.length === 9 ? POLE_DB.get('~' + k) : null); };
+    const poleSurveyed = (c) => !!poleHit(c);
+    fetch('./data/poles.txt').then(r => r.ok ? r.text() : '').then(txt => {
+      for (const line of txt.split('\n')) {
+        if (!line || line[0] === '#') continue;
+        const [sh, rest] = line.split('|'); if (!rest) continue;
+        for (const it of rest.split(';')) {
+          const [suf, x, y] = it.split(','), k = sh + suf; POLE_DB.set(k, [+x, +y]);
+          if (k.length === 11 && !POLE_DB.has(k.slice(0, 9)) && !POLE_DB.has('~' + k.slice(0, 9))) POLE_DB.set('~' + k.slice(0, 9), [+x, +y]);   // 9 碼查不到時用同格的 11 碼桿（GD09 → GD0925）
+        }
+      }
+      poleDbReady = true;
+      try { renderTasks(false); if (typeof currentIndex === 'number' && tasks[currentIndex]) selectTask(currentIndex, false, false); } catch (e) {}
+    }).catch(() => {});
+
     function taipowerToTWD67(code) {
       code = sanitizeTaipowerCode(code);
       if (!code || code === '📍地址導航' || code.length < 9) return null;
@@ -846,6 +865,8 @@
 
       const x_800 = parseInt(code.substring(1, 3), 10);
       const y_500 = parseInt(code.substring(3, 5), 10);
+      const hit = poleHit(code);
+      if (hit) return [baseX + x_800 * 800 + hit[0], baseY + y_500 * 500 + hit[1]];   // 有實測就用實測
 
       let subXChar = code[5].toUpperCase();
       if (subXChar === 'S') subXChar = 'B';
@@ -3808,7 +3829,8 @@
         const timeBadgeHtml = t.time ? `<span class="task-time-badge">${t.time}</span>` : '<span class="task-time-badge" style="opacity:0.2;">--:--</span>';
         const cleanNote = cleanAndFixAddress(t.note || '');
         const displayTitle = (t.code === '📍地址導航') ? cleanNote : t.code;
-        const displayDesc = isND ? `ND ${cleanNote || '施工地點'}` : (cleanNote || '施工地點');
+        const surv = (t.code !== '📍地址導航' && poleDbReady) ? (poleSurveyed(t.code) ? '<span title="台電實測座標" style="color:#22c55e;font-weight:800">✓實測</span> ' : '<span title="資料庫沒有這支桿，位置依編號推算（可能差幾十公尺）" style="color:#f59e0b;font-weight:800">≈推算</span> ') : '';
+        const displayDesc = surv + (isND ? `ND ${cleanNote || '施工地點'}` : (cleanNote || '施工地點'));
 
         const isAddr = (t.code === '📍地址導航');
         let addrStatus = '(地址導航)';
