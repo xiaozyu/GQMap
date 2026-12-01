@@ -1,5 +1,5 @@
 // 每次改版把版號 +1,舊快取會自動清掉
-const CACHE_NAME = 'gq-nav-v5';
+const CACHE_NAME = 'gq-nav-v6';
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 // 程式庫與圖釘圖示（版本固定的檔案）：也存一份，沒訊號時 App 才打得開。地圖圖磚、路線 API 一律不存。
 const LIB_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'raw.githubusercontent.com', 'www.gstatic.com'];
@@ -12,7 +12,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== 'gq-share').map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -21,8 +21,25 @@ self.addEventListener('activate', (event) => {
 // 只快取自己網站的檔案,不快取地圖圖磚/第三方 API;大的圖資 PDF 交給 App 內的 IndexedDB
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  // 從其他 App「分享」進來（manifest share_target 用 POST）：圖片先存進 gq-share 快取，文字照舊帶網址參數，再轉回 index.html
+  if (req.method === 'POST' && url.origin === location.origin && url.searchParams.has('share-target')) {
+    event.respondWith((async () => {
+      const p = new URLSearchParams();
+      try {
+        const fd = await req.formData();
+        const files = fd.getAll('image').filter((f) => f && f.size);
+        const c = await caches.open('gq-share');
+        for (const k of await c.keys()) await c.delete(k);
+        await Promise.all(files.map((f, i) => c.put('./__share/' + i, new Response(f, { headers: { 'content-type': f.type || 'image/jpeg' } }))));
+        ['title', 'text', 'url'].forEach((k) => { const v = fd.get(k); if (v) p.set(k, v); });
+        if (files.length) p.set('shareimg', String(files.length));
+      } catch (e) {}
+      return Response.redirect(new URL('./index.html?' + p.toString(), self.registration.scope).href, 303);
+    })());
+    return;
+  }
+  if (req.method !== 'GET') return;
   const isLib = LIB_HOSTS.includes(url.hostname);
   if (url.origin !== location.origin && !isLib) return;
   if (/\.pdf$/i.test(url.pathname)) return;

@@ -1,4 +1,5 @@
-// 巨擎導航：Google 地圖短網址展開服務（v2）
+// 巨擎導航：Google 地圖短網址展開 + 派工圖片文字辨識（v3）
+// 文字辨識要先開服務：左邊「服務」旁的 ＋ → 選 Drive API → 新增（版本用預設即可）
 // 部署：Apps Script → 部署 → 管理部署作業 → 編輯(鉛筆) → 版本選「新版本」→ 部署（網址不變）
 // 執行身分：我；存取權：所有人
 //
@@ -61,6 +62,25 @@ function search_(q, ftid) {
   if (start > 0) { re.lastIndex = start; m = re.exec(s); }
   if (!m) { re.lastIndex = 0; m = re.exec(s); }
   return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+}
+
+// 文字辨識：圖片丟進雲端硬碟轉成 Google 文件（雲端硬碟內建 OCR），讀出文字後丟垃圾桶
+function doPost(e) {
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (!body.ocr) return out_({ ok: false, err: '沒有圖片' });
+    var blob = Utilities.newBlob(Utilities.base64Decode(body.ocr), 'image/jpeg', 'gq-ocr.jpg');
+    var id;
+    if (typeof Drive.Files.create === 'function') {   // Drive API v3（預設）
+      id = Drive.Files.create({ name: 'gq-ocr', mimeType: 'application/vnd.google-apps.document' }, blob, { ocrLanguage: 'zh-TW' }).id;
+    } else {                                           // Drive API v2
+      id = Drive.Files.insert({ title: 'gq-ocr', mimeType: 'image/jpeg' }, blob, { ocr: true, ocrLanguage: 'zh-TW' }).id;
+    }
+    var text = '';
+    try { text = DocumentApp.openById(id).getBody().getText(); }
+    finally { try { DriveApp.getFileById(id).setTrashed(true); } catch (x) {} }
+    return out_({ ok: true, text: text });
+  } catch (err) { return out_({ ok: false, err: String(err) }); }
 }
 
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
