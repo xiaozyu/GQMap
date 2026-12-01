@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v221</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v222</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3355,62 +3355,21 @@
       if (!j.ok) throw new Error(j.err || '辨識失敗');
       return j.text || '';
     }
+    // ==================================================================
+    //  v222：拍照建案（核心流程）— 一張一張看照片，在下方手寫「圖號 時間」，辨識手寫字建工單，照片掛上去
+    //   例：手寫「4637CE27 0810」→ G4637CE27、08-10；寫地址也可以
+    // ==================================================================
     async function gqOcrFiles(files) {
       files = [...files].filter(f => f && /^image\//.test(f.type || 'image/'));
       if (!files.length) return;
       const items = [];
       for (let i = 0; i < files.length; i++) {
-        gqTip('🔍 處理中 ' + (i + 1) + ' / ' + files.length + ' 張…', 0);
-        let url; try { url = await gqSheetShrink(files[i]); } catch (e) { continue; }
-        let text = '', err = '';
-        try { text = await gqOcrOne(url); } catch (e) { err = e.message; }
-        items.push({ url, text, err });
+        gqTip('📷 讀取照片 ' + (i + 1) + ' / ' + files.length, 0);
+        try { items.push({ url: await gqSheetShrink(files[i]), strokes: [], text: '', busy: false, done: false }); } catch (e) {}
       }
       gqTip('', 1);
-      if (items.length) gqOcrReview(items);
+      if (items.length) gqShotFlow(items);
     }
-    // v213：辨識結果不直接建工單 → 只挑出「像圖號」「像地址」的候選，讓你勾選
-    //   派工單上有一堆材料編號（1102050095…）、單位、規格，直接丟解析會變垃圾工單
-    function gqOcrCandidates(all, loose) {   // loose：框選的小塊，不要求旁邊有「桿號」字樣
-      const out = [], seen = new Set();
-      const add = (kind, v, on) => { v = v.trim(); if (v && !seen.has(v)) { seen.add(v); out.push({ kind, v, on }); } };
-      const flat = all.replace(/[ \t　]+/g, '');
-      // 圖號：(英文)4碼數字 + A~H + A~E + 2碼數字，前後不能黏著數字（排除材料編號）
-      const reCode = /(?<![0-9A-Z])([A-Z]?)(\d{4})([A-H])([A-E])(\d{2})(?![0-9])/g; let m;
-      while ((m = reCode.exec(flat.toUpperCase()))) add('圖號', (m[1] || 'G') + m[2] + m[3] + m[4] + m[5], true);
-      // v216：手寫單常把桿號拆開寫 —「變壓器桿號：G3856」「高幹枝分 GD0925 號分歧」→ 組成圖號座標 G3856GD09
-      const lines = all.split(/[\r\n]+/).map(l => l.replace(/\s+/g, '').toUpperCase());
-      const maps = [];
-      lines.forEach((l, k) => {
-        if (!loose && !/桿號|桿|分歧|變壓器/.test(l) && !(k && /桿號|變壓器/.test(lines[k - 1]))) return;
-        const r = /(?<![0-9A-Z])([A-Z]?)(\d{4})(?![0-9])/g; let q;
-        while ((q = r.exec(l))) if (!maps.some(x => x.n === q[2])) maps[/接戶/.test(l) ? 'unshift' : 'push']({ p: q[1] || 'G', n: q[2] });
-      });
-      // 座標碼排序：接戶桿那一支優先（工作是去接自備桿的那支電桿，不是變壓器桿）
-      //   加分：同一行或上一行有「接戶」、在圖面上又出現一次（手繪圖旁會寫 G4637 CE27）、出現在比較後面（接戶桿號那行在變壓器桿號下面）
-      const gs = new Map(); const rg = /(?<![A-Z])([A-H])([A-E])(\d{2})(\d{0,3})(?![0-9])/g;
-      lines.forEach((l, k) => { let q; while ((q = rg.exec(l))) {
-        const g = q[1] + q[2] + q[3], o = gs.get(g) || { g, n: 0, jh: false, last: 0 };
-        o.n++; o.last = k; if (/接戶/.test(l) || (k && /接戶/.test(lines[k - 1]))) o.jh = true;
-        if (maps.some(mp => l.includes(mp.n))) o.near = true;          // 跟圖號寫在一起（圖面標註「G4637 CE27」）
-        gs.set(g, o);
-      } });
-      const grids = [...gs.values()].map(o => Object.assign(o, { sc: (o.jh ? 4 : 0) + (o.n > 1 ? 2 : 0) + (o.near ? 2 : 0) }))
-        .sort((a, b) => (b.sc - a.sc) || (b.last - a.last));
-      const mp0 = maps[0];
-      if (mp0) grids.forEach(o => add('圖號', mp0.p + mp0.n + o.g, false));   // 沒有圖號就不列單獨的座標碼（CE27 自己定不了位）
-      if (mp0 && grids.length) { const best = out.find(c => c.v === mp0.p + mp0.n + grids[0].g); if (best) { best.on = true; best.kind = '接戶桿'; } }
-      maps.slice(1).forEach(mp => grids.forEach(o => add('圖號', mp.p + mp.n + o.g, false)));
-      // 地址：同一行有「路／街／大道」且後面有「號」
-      for (let line of all.split(/[\r\n]+/)) {
-        line = line.replace(/\s+/g, '');
-        const a = line.match(/((?:[一-龥]{1,3}[市縣])?(?:[一-龥]{1,3}[區鄉鎮市])?[一-龥\d]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?(?:\d+弄)?\d+(?:之\d+)?號)/);
-        if (a) add('地址', a[1], true);
-        else { const r = line.match(/([一-龥]{1,8}(?:路|街|大道)(?:[一二三四五六七八九十\d]+段)?(?:\d+巷)?)/); if (r && r[1].length >= 3) add('路名', r[1], false); }
-      }
-      return out;
-    }
-    // v215：一張一張確認 — 上半部看照片（兩指放大、雙擊放大、⟳ 轉方向），下半部勾圖號／打地址；左右切換上一張／下一張
     async function gqRotUrl(u, deg) {
       const img = new Image(); img.src = u; await img.decode();
       const c = document.createElement('canvas'), w = img.naturalWidth, h = img.naturalHeight, r = ((deg % 360) + 360) % 360;
@@ -3419,141 +3378,183 @@
       let q = 0.82, out = c.toDataURL('image/jpeg', q); while (out.length > 900000 && q > 0.35) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
       return out;
     }
-    function gqOcrReview(items) {
-      const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      items.forEach(it => { it.cands = gqOcrCandidates(it.text || ''); it.chk = it.cands.map(c => c.on); it.own = ''; it.to = ''; it.rot = 0; });
+
+    // 手寫辨識結果 → 圖號／地址 + 時間
+    function gqParseHand(txt) {
+      let s = String(txt || '').toUpperCase().replace(/[，,。．、]/g, ' ').replace(/[－—–_]/g, '-').replace(/[～〜]/g, '~');
+      let time = '';
+      const tm = s.match(/(?<![\dA-Z])([0-2]?\d)\s*[-~:]\s*([0-2]\d)(?!\d)/);       // 有寫分隔號的時間先拿掉（4637 CE 27 08-10）
+      if (tm && +tm[1] >= 5 && +tm[1] <= 22 && +tm[2] > +tm[1] && +tm[2] <= 23) { time = String(+tm[1]).padStart(2, '0') + '-' + tm[2]; s = s.replace(tm[0], ' '); }
+      const fix = (x) => x.replace(/(?<=\d)[OQ]|[OQ](?=\d)/g, '0').replace(/(?<=\d)[IL|]|[IL|](?=\d)/g, '1').replace(/(?<=\d)Z|Z(?=\d)/g, '2').replace(/(?<=\d)S(?=\d)/g, '5');
+      const flat = fix(s.replace(/\s+/g, ''));
+      let code = '', rest = flat;
+      const m = flat.match(/([A-Z]?)(\d{4})([A-Z8]{2})(\d{2,8})/);
+      if (m) {
+        let d = m[4], tail = '';
+        if (d.length >= 8) { tail = d.slice(4); d = d.slice(0, 4); }       // 8 碼：11 碼圖號 + 時間
+        else if (d.length >= 6) { tail = d.slice(2); d = d.slice(0, 2); }  // 6 碼：9 碼圖號 + 時間
+        else if (d.length === 5 || d.length === 3) d = d.slice(0, d.length - 1);
+        code = sanitizeTaipowerCode((m[1] || 'G') + m[2] + m[3].replace(/8/g, 'B') + d);
+        rest = flat.slice(0, m.index) + ' ' + tail + ' ' + flat.slice(m.index + m[0].length);
+      }
+      if (!time) for (const t of rest.matchAll(/(?<!\d)([0-2]?\d)[-~:]?([0-2]\d)(?!\d)/g)) {
+        const a = +t[1], b = +t[2]; if (a >= 5 && a <= 22 && b > a && b <= 23) { time = String(a).padStart(2, '0') + '-' + String(b).padStart(2, '0'); rest = rest.replace(t[0], ' '); break; }
+      }
+      const addr = code ? '' : s.replace(/(?<!\d)([0-2]?\d)\s*[-~:]?\s*([0-2]\d)(?!\d)\s*$/, '').replace(/\s+/g, '').trim();
+      return { code, time, addr, line: ((code || addr) + (time ? ' ' + time : '')).trim() };
+    }
+    // 手寫筆跡 → 白底黑字圖片（裁到字的範圍、放大），送 Apps Script 辨識
+    function gqStrokesImg(strokes) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      strokes.forEach(st => st.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }));
+      if (x1 < x0) return null;
+      const pad = 30, w = x1 - x0 + pad * 2, h = y1 - y0 + pad * 2, k = Math.max(1, Math.min(3, 220 / Math.max(40, h)));
+      const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.strokeStyle = '#000'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = 5 * k;
+      strokes.forEach(st => { g.beginPath(); st.forEach(([x, y], i) => { const X = (x - x0 + pad) * k, Y = (y - y0 + pad) * k; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); if (st.length === 1) g.lineTo((st[0][0] - x0 + pad) * k + 0.1, (st[0][1] - y0 + pad) * k); g.stroke(); });
+      return c.toDataURL('image/jpeg', 0.92);
+    }
+    async function gqHandRecog(it) {
+      if (!it.strokes.length) return;
+      const sig = JSON.stringify(it.strokes).length + ':' + it.strokes.length; if (it.sig === sig && it.text) return; it.sig = sig;
+      const img = gqStrokesImg(it.strokes); if (!img) return;
+      it.busy = true; it.err = '';
+      try { const raw = await gqOcrOne(img); const p = gqParseHand(raw); it.raw = raw; if (!it.edited) it.text = p.line || raw.replace(/\s+/g, ' ').trim(); }
+      catch (e) { it.err = e.message; }
+      it.busy = false; if (it.onDone) it.onDone();
+    }
+    function gqShotFlow(items) {
       const land = () => innerWidth > innerHeight;
       const ov = document.createElement('div');
-      ov.style.cssText = 'position:fixed;inset:0;z-index:5500;background:#0b0f19;display:flex;flex-direction:' + (land() ? 'row' : 'column') + ';touch-action:none';
+      ov.style.cssText = 'position:fixed;inset:0;z-index:5500;background:#0b0f19;display:flex;flex-direction:' + (land() ? 'row' : 'column') + ';touch-action:none;user-select:none';
+      const btn = 'border:none;border-radius:12px;font:800 16px sans-serif;color:#fff;height:48px;padding:0 12px';
       ov.innerHTML =
-        '<div class="rv-ph" style="position:relative;flex:' + (land() ? '1.3' : '1') + ';min-height:0;min-width:0;overflow:hidden;background:#111;touch-action:none">' +
+        '<div class="sf-ph" style="position:relative;flex:' + (land() ? '1.4' : '1.25') + ';min-height:0;min-width:0;overflow:hidden;background:#111">' +
           '<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;will-change:transform">' +
-          '<div class="rv-n" style="position:absolute;left:10px;top:10px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.6);color:#fff;font:800 14px sans-serif"></div>' +
-          '<div class="rv-box" style="position:absolute;display:none;border:3px solid #facc15;background:rgba(250,204,21,.15);pointer-events:none"></div>' +
-          '<div class="rv-hint" style="position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:none;padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.7);color:#fde047;font:700 13px sans-serif;white-space:nowrap">用手指框住桿號或地址（可先兩指放大）</div>' +
+          '<div class="sf-n" style="position:absolute;left:10px;top:10px;padding:5px 12px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font:800 15px sans-serif"></div>' +
           '<div style="position:absolute;right:10px;top:10px;display:flex;gap:8px">' +
-            '<button class="rv-sel" style="height:46px;padding:0 14px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:800 15px/1 sans-serif">✂ 框選辨識</button>' +
-            '<button class="rv-rl" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:700 22px/1 sans-serif">⟲</button>' +
-            '<button class="rv-rr" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.6);color:#fff;font:700 22px/1 sans-serif">⟳</button>' +
+            '<button class="sf-rl" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.65);color:#fff;font:700 22px/1 sans-serif">⟲</button>' +
+            '<button class="sf-rr" style="width:46px;height:46px;border-radius:23px;border:none;background:rgba(0,0,0,.65);color:#fff;font:700 22px/1 sans-serif">⟳</button>' +
           '</div>' +
         '</div>' +
-        '<div class="rv-pn" style="flex:' + (land() ? '1' : '0 0 auto') + ';max-height:' + (land() ? '100%' : '52%') + ';overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:#0f172a;border-' + (land() ? 'left' : 'top') + ':1px solid #334155;touch-action:pan-y"></div>';
+        '<div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px;background:#0f172a;border-' + (land() ? 'left' : 'top') + ':1px solid #334155">' +
+          '<div style="display:flex;gap:6px;align-items:center"><span class="sf-st" style="color:#94a3b8;font:700 12px sans-serif;white-space:nowrap">辨識：</span>' +
+            '<input class="sf-tx" placeholder="寫完自動辨識，也可以直接打字" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 18px sans-serif;padding:8px;user-select:text"></div>' +
+          '<div style="position:relative;flex:1;min-height:110px">' +
+            '<canvas class="sf-pad" style="position:absolute;inset:0;width:100%;height:100%;background:#fff;border-radius:12px;touch-action:none"></canvas>' +
+            '<div class="sf-hint" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font:800 20px sans-serif;pointer-events:none;text-align:center">在這裡手寫：圖號 時間<br><span style="font-size:15px">例 4637CE27 0810</span></div>' +
+          '</div>' +
+          '<div style="display:flex;gap:6px">' +
+            '<button class="sf-x" style="' + btn + ';background:transparent;border:1px solid #475569">✕</button>' +
+            '<button class="sf-clr" style="' + btn + ';background:#475569;flex:1">清除</button>' +
+            '<button class="sf-prev" style="' + btn + ';background:#334155;flex:1">◀</button>' +
+            '<button class="sf-next" style="' + btn + ';background:#2563eb;flex:2">下一張 ▶</button>' +
+          '</div>' +
+        '</div>';
       document.body.appendChild(ov);
-      const ph = ov.querySelector('.rv-ph'), img = ph.querySelector('img'), pn = ov.querySelector('.rv-pn');
-      let cur = 0, W = 1, H = 1, base = 1, sc = 1, tx = 0, ty = 0;
-      const fit = () => { base = Math.min(ph.clientWidth / W, ph.clientHeight / H); sc = 1; tx = (ph.clientWidth - W * base) / 2; ty = (ph.clientHeight - H * base) / 2; };
-      const apply = () => { img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + base * sc + ')'; };
-      const clamp = () => { if (sc <= 1) { fit(); return; } const iw = W * base * sc, ih = H * base * sc, vw = ph.clientWidth, vh = ph.clientHeight; tx = iw <= vw ? (vw - iw) / 2 : Math.min(0, Math.max(vw - iw, tx)); ty = ih <= vh ? (vh - ih) / 2 : Math.min(0, Math.max(vh - ih, ty)); };
-      const zoomAt = (ns, cx, cy) => { ns = Math.max(1, Math.min(8, ns)); const k = ns / sc; tx = cx - (cx - tx) * k; ty = cy - (cy - ty) * k; sc = ns; };
+      const ph = ov.querySelector('.sf-ph'), img = ph.querySelector('img'), pad = ov.querySelector('.sf-pad'), tx = ov.querySelector('.sf-tx'), st = ov.querySelector('.sf-st'), hint = ov.querySelector('.sf-hint');
+      let cur = 0, W = 1, H = 1, base = 1, sc = 1, ox = 0, oy = 0;
+      const fit = () => { base = Math.min(ph.clientWidth / W, ph.clientHeight / H); sc = 1; ox = (ph.clientWidth - W * base) / 2; oy = (ph.clientHeight - H * base) / 2; };
+      const apply = () => { img.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + base * sc + ')'; };
+      const clamp = () => { if (sc <= 1) { fit(); return; } const iw = W * base * sc, ih = H * base * sc, vw = ph.clientWidth, vh = ph.clientHeight; ox = iw <= vw ? (vw - iw) / 2 : Math.min(0, Math.max(vw - iw, ox)); oy = ih <= vh ? (vh - ih) / 2 : Math.min(0, Math.max(vh - ih, oy)); };
+      const zoomAt = (ns, cx, cy) => { ns = Math.max(1, Math.min(8, ns)); const k = ns / sc; ox = cx - (cx - ox) * k; oy = cy - (cy - oy) * k; sc = ns; };
       async function showImg() { img.src = items[cur].url; await img.decode().catch(() => {}); W = img.naturalWidth || 1; H = img.naturalHeight || 1; fit(); apply(); }
-      const save = () => {
-        const it = items[cur];
-        it.chk = it.cands.map((c, i) => { const b = pn.querySelector('[data-c="' + i + '"]'); const e = pn.querySelector('[data-e="' + i + '"]'); if (e) c.v = e.value; return b ? b.checked : false; });
-        const o = pn.querySelector('[data-own]'); if (o) it.own = o.value; const t = pn.querySelector('[data-to]'); if (t) it.to = t.value;
-      };
-      const opts = (sel) => '<option value="">（建新工單，或只用上面勾的）</option>' + tasks.map((t, i) => '<option value="' + i + '"' + (String(i) === sel ? ' selected' : '') + '>掛到 #' + (i + 1) + ' ' + esc(((t.code === '📍地址導航' ? '' : t.code + ' ') + (t.note || '')).slice(0, 28)) + '</option>').join('');
+      // ---- 手寫板 ----
+      const g = pad.getContext('2d'); let dpr = 1;
+      function sizePad() { dpr = devicePixelRatio || 1; pad.width = pad.clientWidth * dpr; pad.height = pad.clientHeight * dpr; drawPad(); }
+      function drawPad() {
+        g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, pad.width, pad.height);
+        g.strokeStyle = '#111'; g.lineWidth = 4; g.lineCap = g.lineJoin = 'round';
+        items[cur].strokes.forEach(s => { g.beginPath(); s.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); if (s.length === 1) g.lineTo(s[0][0] + 0.1, s[0][1]); g.stroke(); });
+        hint.style.display = items[cur].strokes.length ? 'none' : 'flex';
+      }
+      let penSeen = false, drawing = null, rt = 0;
+      pad.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'pen') penSeen = true; else if (penSeen && e.pointerType === 'touch') return;   // 有用筆就不吃手掌
+        pad.setPointerCapture(e.pointerId); const r = pad.getBoundingClientRect();
+        drawing = [[e.clientX - r.left, e.clientY - r.top]]; items[cur].strokes.push(drawing); clearTimeout(rt); drawPad();
+      });
+      pad.addEventListener('pointermove', (e) => { if (!drawing) return; const r = pad.getBoundingClientRect(); (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach(ev => drawing.push([ev.clientX - r.left, ev.clientY - r.top])); drawPad(); });
+      const endStroke = () => { if (!drawing) return; drawing = null; const it = items[cur]; it.edited = false; clearTimeout(rt); rt = setTimeout(() => { if (items[cur] === it) { st.textContent = '辨識中…'; } gqHandRecog(it); }, 900); };   // 停筆 0.9 秒自動辨識
+      pad.addEventListener('pointerup', endStroke); pad.addEventListener('pointercancel', endStroke);
+      tx.addEventListener('input', () => { items[cur].text = tx.value; items[cur].edited = true; });
       function render() {
         const it = items[cur], last = cur === items.length - 1;
-        ov.querySelector('.rv-n').textContent = (cur + 1) + ' / ' + items.length;
-        pn.innerHTML =
-          (it.err ? '<div style="color:#f87171;font-size:13px">辨識失敗：' + esc(it.err) + '（照片照樣可以掛）</div>' : '') +
-          it.cands.map((c, i) => '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-c="' + i + '"' + (it.chk[i] ? ' checked' : '') + ' style="width:24px;height:24px;flex:none"><span style="color:#94a3b8;font-size:12px;min-width:30px">' + c.kind + '</span><input type="text" data-e="' + i + '" value="' + esc(c.v) + '" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font-size:17px;padding:8px"></label>').join('') +
-          (!it.err && !it.cands.length ? '<div style="color:#fbbf24;font-size:13px">沒認出圖號或地址，看上面的照片自己打。</div>' : '') +
-          '<input type="text" data-own value="' + esc(it.own) + '" placeholder="看照片打：3856GD09 或 中央路二段118號" style="background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font-size:17px;padding:10px">' +
-          '<select data-to style="background:#020617;border:1px solid #334155;border-radius:8px;color:#e2e8f0;font-size:15px;padding:10px">' + opts(it.to) + '</select>' +
-          '<div style="display:flex;gap:8px;margin-top:2px">' +
-            '<button class="gq-btn" data-k="x" style="min-width:0;flex:0 0 auto;background:transparent">取消</button>' +
-            '<button class="gq-btn" data-k="prev" style="min-width:0;flex:1"' + (cur ? '' : ' disabled') + '>◀ 上一張</button>' +
-            '<button class="gq-btn ' + (last ? 'ok' : 'primary') + '" data-k="' + (last ? 'ok' : 'next') + '" style="min-width:0;flex:1.4">' + (last ? '✔ 完成加入' : '下一張 ▶') + '</button>' +
-          '</div>';
-        pn.querySelector('[data-k="x"]').onclick = async () => { if (await gqConfirm('放棄這 ' + items.length + ' 張照片？', { okText: '放棄' })) ov.remove(); };
-        pn.querySelector('[data-k="prev"]').onclick = () => { save(); cur--; render(); showImg(); };
-        const nx = pn.querySelector('[data-k="next"]'); if (nx) nx.onclick = () => { save(); cur++; render(); showImg(); };
-        const ok = pn.querySelector('[data-k="ok"]'); if (ok) ok.onclick = () => { save(); ov.remove(); gqOcrCommit(items); };
+        ov.querySelector('.sf-n').textContent = (cur + 1) + ' / ' + items.length;
+        tx.value = it.text || ''; st.textContent = it.busy ? '辨識中…' : (it.err ? '⚠ ' + it.err.slice(0, 20) : '辨識：');
+        const nx = ov.querySelector('.sf-next'); nx.textContent = last ? '✔ 完成' : '下一張 ▶'; nx.style.background = last ? '#16a34a' : '#2563eb';
+        ov.querySelector('.sf-prev').disabled = !cur; ov.querySelector('.sf-prev').style.opacity = cur ? 1 : .4;
+        items.forEach(x => { x.onDone = () => { if (x === items[cur]) { if (!x.edited) tx.value = x.text || ''; st.textContent = x.err ? '⚠ 辨識失敗' : '辨識：'; } }; });
+        drawPad();
       }
-      const rot = async (d) => { const it = items[cur]; gqTip('轉向中…', 0); try { it.url = await gqRotUrl(it.url, d); } catch (e) {} gqTip('', 1); showImg(); };
-      ov.querySelector('.rv-rl').onclick = () => rot(-90);
-      ov.querySelector('.rv-rr').onclick = () => rot(90);
-      // 手勢：兩指縮放、單指拖動（放大時）、雙擊放大／還原
-      // v219：✂ 框選辨識 — 框住一小塊（桿號、地址）→ 切下來放大再送辨識，手寫字準很多
-      let selMode = false, sel = null; const box = ph.querySelector('.rv-box'), hint = ph.querySelector('.rv-hint'), selBtn = ov.querySelector('.rv-sel');
-      const setSel = (on) => { selMode = on; selBtn.style.background = on ? '#ca8a04' : 'rgba(0,0,0,.6)'; hint.style.display = on ? '' : 'none'; if (!on) box.style.display = 'none'; };
-      selBtn.onclick = () => setSel(!selMode);
-      async function ocrRegion(x0, y0, x1, y1) {                     // 螢幕座標 → 圖片像素
-        const k = base * sc, ix0 = Math.max(0, (Math.min(x0, x1) - tx) / k), iy0 = Math.max(0, (Math.min(y0, y1) - ty) / k);
-        const ix1 = Math.min(W, (Math.max(x0, x1) - tx) / k), iy1 = Math.min(H, (Math.max(y0, y1) - ty) / k);
-        const w = ix1 - ix0, h = iy1 - iy0; if (w < 8 || h < 8) return;
-        const up = Math.max(1, Math.min(4, 1600 / Math.max(w, h)));    // 小塊放大到約 1600px 再辨識
-        const c = document.createElement('canvas'); c.width = Math.round(w * up); c.height = Math.round(h * up);
-        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high';
-        g.drawImage(img, ix0, iy0, w, h, 0, 0, c.width, c.height);
-        gqTip('🔍 辨識框選範圍…', 0);
-        let txt = ''; try { txt = await gqOcrOne(c.toDataURL('image/jpeg', 0.9)); } catch (er) { gqTip('', 1); gqAlert('辨識失敗：' + er.message); return; }
-        gqTip('', 1); save();
-        const it = items[cur], cs = gqOcrCandidates(txt, true), got = [];
-        cs.forEach(cn => { const i = it.cands.findIndex(x => x.v === cn.v); if (i >= 0) { it.chk[i] = true; got.push(cn.v); } else { it.cands.unshift(Object.assign(cn, { kind: '框選' })); it.chk.unshift(true); got.push(cn.v); } });
-        if (!got.length) { const one = txt.replace(/\s+/g, ' ').trim().slice(0, 40); if (one) it.own = one; gqTip(one ? '沒認出圖號／地址格式，原文放進輸入欄，改一下就好' : '框選範圍沒辨識到字', 3000); }
-        else gqTip('✔ 框選認出：' + got.join('、'), 3000);
-        render(); setSel(false);
+      const go = (d) => { clearTimeout(rt); const it = items[cur]; if (it.strokes.length && !it.busy && !it.edited) gqHandRecog(it); cur += d; render(); showImg(); };
+      ov.querySelector('.sf-prev').onclick = () => { if (cur) go(-1); };
+      ov.querySelector('.sf-next').onclick = () => { if (cur < items.length - 1) go(1); else finish(); };
+      ov.querySelector('.sf-clr').onclick = () => { const it = items[cur]; it.strokes = []; it.text = ''; it.edited = false; it.sig = ''; tx.value = ''; drawPad(); };
+      ov.querySelector('.sf-x').onclick = async () => { if (await gqConfirm('放棄這 ' + items.length + ' 張照片？', { okText: '放棄' })) ov.remove(); };
+      ov.querySelector('.sf-rl').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, -90); showImg(); };
+      ov.querySelector('.sf-rr').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, 90); showImg(); };
+      async function finish() {
+        const it = items[cur]; if (it.strokes.length && !it.edited) await gqHandRecog(it);
+        if (items.some(x => x.busy)) { gqTip('等辨識完成…', 0); while (items.some(x => x.busy)) await new Promise(r => setTimeout(r, 300)); gqTip('', 1); }
+        ov.remove(); gqShotSummary(items);
       }
+      // ---- 照片手勢：兩指縮放、拖動、雙擊放大 ----
       const P = new Map(); let pinch = null, pan = null, lastTap = 0;
       ph.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button')) return;
-        ph.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        const r = ph.getBoundingClientRect();
-        if (selMode && P.size === 1) { sel = { x0: e.clientX - r.left, y0: e.clientY - r.top }; box.style.display = 'none'; return; }
-        if (selMode && P.size === 2) { sel = null; box.style.display = 'none'; }
-        if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, tx, ty }; pan = null; }
-        else if (P.size === 1) {
-          const now = Date.now();
-          if (now - lastTap < 300) { if (sc > 1.05) fit(); else zoomAt(2.6, e.clientX - r.left, e.clientY - r.top); clamp(); apply(); lastTap = 0; return; }
-          lastTap = now; pan = { x: e.clientX, y: e.clientY, tx, ty };
-        }
+        if (e.target.closest('button')) return; ph.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY }); const r = ph.getBoundingClientRect();
+        if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, ox, oy }; pan = null; }
+        else if (P.size === 1) { const now = Date.now(); if (now - lastTap < 300) { if (sc > 1.05) fit(); else zoomAt(2.6, e.clientX - r.left, e.clientY - r.top); clamp(); apply(); lastTap = 0; return; } lastTap = now; pan = { x: e.clientX, y: e.clientY, ox, oy }; }
       });
       ph.addEventListener('pointermove', (e) => {
         if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (selMode && sel && P.size === 1) { const r = ph.getBoundingClientRect(); sel.x1 = e.clientX - r.left; sel.y1 = e.clientY - r.top; Object.assign(box.style, { display: '', left: Math.min(sel.x0, sel.x1) + 'px', top: Math.min(sel.y0, sel.y1) + 'px', width: Math.abs(sel.x1 - sel.x0) + 'px', height: Math.abs(sel.y1 - sel.y0) + 'px' }); return; }
-        if (pinch && P.size >= 2) { const [a, b] = [...P.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); sc = pinch.s; tx = pinch.tx; ty = pinch.ty; zoomAt(pinch.s * d / pinch.d, pinch.cx, pinch.cy); apply(); }
-        else if (pan && sc > 1) { tx = pan.tx + e.clientX - pan.x; ty = pan.ty + e.clientY - pan.y; apply(); }
+        if (pinch && P.size >= 2) { const [a, b] = [...P.values()]; sc = pinch.s; ox = pinch.ox; oy = pinch.oy; zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, pinch.cx, pinch.cy); apply(); }
+        else if (pan && sc > 1) { ox = pan.ox + e.clientX - pan.x; oy = pan.oy + e.clientY - pan.y; apply(); }
       });
-      const up = (e) => {
-        P.delete(e.pointerId); if (P.size < 2) pinch = null;
-        if (selMode && sel && sel.x1 != null && !P.size) { const q = sel; sel = null; if (Math.abs(q.x1 - q.x0) > 12 && Math.abs(q.y1 - q.y0) > 12) { ocrRegion(q.x0, q.y0, q.x1, q.y1); return; } }
-        if (!P.size) { sel = null; pan = null; clamp(); apply(); }
-      };
+      const up = (e) => { P.delete(e.pointerId); if (P.size < 2) pinch = null; if (!P.size) { pan = null; clamp(); apply(); } };
       ph.addEventListener('pointerup', up); ph.addEventListener('pointercancel', up);
-      render(); showImg();
+      requestAnimationFrame(() => { sizePad(); render(); showImg(); });
+      addEventListener('resize', () => { if (document.body.contains(ov)) { sizePad(); fit(); apply(); } });
     }
-    async function gqOcrCommit(items) {
-      let nT = 0, nP = 0;
-      for (const it of items) {
-        const vals = it.cands.filter((c, i) => it.chk[i]).map(c => String(c.v).trim());
-        if (it.own.trim()) vals.push(it.own.trim());
-        const targets = [];
-        if (it.to !== '' && tasks[+it.to]) targets.push(tasks[+it.to]);
-        for (const v of vals.filter(Boolean)) {
-          const key0 = v.replace(/\s/g, '').toUpperCase();
-          const dup = tasks.find(t => String(t.code || '').toUpperCase().startsWith(key0) || (key0.length > 4 && String(t.note || '').replace(/\s/g, '').includes(v.replace(/\s/g, ''))));
-          if (dup) { targets.push(dup); continue; }                // 今天已經有這筆 → 照片掛上去就好，不重複建
-          gqTip('📷 加入中… ' + v, 0);
-          const before = new Set(tasks);
-          try { await processAndSaveTaskInput(v, null, 'G'); } catch (e) {}
-          const fresh = tasks.filter(t => !before.has(t));
-          if (fresh.length) { nT += fresh.length; targets.push(...fresh); }
-          else { const key = v.replace(/\s/g, '').toUpperCase(); const ex = tasks.find(t => String(t.code || '').toUpperCase().startsWith(key) || (key.length > 4 && String(t.note || '').includes(v))); if (ex) targets.push(ex); }
+    // 最後一頁：全部列出來，可以改字，再一次加入
+    function gqShotSummary(items) {
+      const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const ov = document.createElement('div'); ov.className = 'gq-overlay';
+      ov.innerHTML = '<div class="gq-sheet" style="max-height:calc(100dvh - 32px);overflow-y:auto;max-width:520px">' +
+        '<div style="font-weight:800;font-size:17px;color:#38bdf8">確認 ' + items.length + ' 件</div>' +
+        items.map((it, i) => { const p = gqParseHand(it.text); return '<div style="display:flex;gap:8px;align-items:center"><img src="' + it.url + '" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#fff">' +
+          '<div style="flex:1;min-width:0"><input data-i="' + i + '" value="' + esc(it.text || '') + '" placeholder="（沒寫：只存照片）" style="width:100%;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 17px sans-serif;padding:8px">' +
+          '<div data-p="' + i + '" style="color:#94a3b8;font-size:12px;margin-top:2px">' + esc(p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : '') + '</div></div></div>'; }).join('') +
+        '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="gq-btn" data-k="back">◀ 回去改</button><button class="gq-btn ok" data-k="ok">✔ 全部加入</button></div></div>';
+      document.body.appendChild(ov);
+      ov.querySelectorAll('input[data-i]').forEach(inp => inp.oninput = () => { const p = gqParseHand(inp.value); ov.querySelector('[data-p="' + inp.dataset.i + '"]').textContent = (p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : ''); });
+      ov.querySelector('[data-k="back"]').onclick = () => { ov.querySelectorAll('input[data-i]').forEach(inp => { items[+inp.dataset.i].text = inp.value; items[+inp.dataset.i].edited = true; }); ov.remove(); gqShotFlow(items); };
+      ov.querySelector('[data-k="ok"]').onclick = async () => {
+        ov.querySelectorAll('input[data-i]').forEach(inp => { items[+inp.dataset.i].text = inp.value; });
+        ov.remove();
+        let nT = 0;
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i], p = gqParseHand(it.text), key = p.code || p.addr;
+          gqTip('加入中 ' + (i + 1) + ' / ' + items.length, 0);
+          let target = null;
+          if (key) {
+            target = tasks.find(t => (p.code && sanitizeTaipowerCode(t.code) === p.code) || (!p.code && String(t.note || '').replace(/\s/g, '') === p.addr));
+            if (!target) {
+              const before = new Set(tasks);
+              try { await processAndSaveTaskInput(key + (p.time ? ' ' + p.time : ''), null, 'G'); } catch (e) {}
+              target = tasks.find(t => !before.has(t)) || null; if (target) nT++;
+            } else if (p.time && !target.time) target.time = p.time;
+          }
+          if (!target) { target = { code: '📍地址導航', time: p.time || '', note: it.text || '設計工單照片', isND: false, lat: null, lng: null, approx: true, manual: false }; tasks.push(target); nT++; }
+          const pid = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+          try { await tdPut('photos', pid, it.url); } catch (e) {}
+          tdCloudPhotoPut(pid, it.url);
+          target.photos = (target.photos || []).concat(pid);
         }
-        if (!targets.length) {                                      // 什麼都沒選 → 建一筆只有照片的工單（之後再用 📌 標點）
-          const t = { code: '📍地址導航', time: '', note: '設計工單照片', isND: false, lat: null, lng: null, approx: true, manual: false };
-          tasks.push(t); targets.push(t); nT++;
-        }
-        const pid = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-        try { await tdPut('photos', pid, it.url); } catch (e) {}
-        tdCloudPhotoPut(pid, it.url);
-        [...new Set(targets)].forEach(t => { t.photos = (t.photos || []).concat(pid); });
-        nP++;
-      }
-      saveTasks(); renderTasks(); try { window.syTaskPush && window.syTaskPush(); } catch (e) {}
-      gqTip('✔ ' + nP + ' 張照片已掛上工單' + (nT ? '（新增 ' + nT + ' 筆）' : ''), 3000);
+        saveTasks(); renderTasks(true); try { window.syTaskPush && window.syTaskPush(); } catch (e) {}
+        gqTip('✔ ' + items.length + ' 張照片已建案' + (nT ? '（新增 ' + nT + ' 筆）' : ''), 3000);
+      };
     }
     window.gqPhotoViewUrl = (u) => {                                    // 確認畫面裡點縮圖：先暫存再用同一個檢視器
       const pid = 'tmp_view'; tdPut('photos', pid, u).then(() => gqPhotoView([pid], 0)).catch(() => {});
