@@ -506,7 +506,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v209</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v210</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3254,7 +3254,7 @@
     // v209：Google 地圖短網址（maps.app.goo.gl）→ 交給「自己的 Google Apps Script」展開，從展開後的網址抓座標
     //   瀏覽器不能自己跟著短網址跳轉（跨網域限制）；Garmin 這類原生 App 可以。Apps Script 跑在 Google 伺服器上，沒有這個限制
     //   網址可在這裡改，或在 localStorage 設 tpc_short_api 覆蓋
-    const GQ_SHORT_API_DEFAULT = '';
+    const GQ_SHORT_API_DEFAULT = 'https://script.google.com/macros/s/AKfycbwBp5jSTIckcNm-kNJZanrkzpmYT0R_JVZ1MdhhD9ocwyoCvSixjrh2d73x0hBYYN1T6A/exec';
     const gqShortApi = () => (localStorage.getItem('tpc_short_api') || GQ_SHORT_API_DEFAULT).trim();
     function gqTip(msg, ms) {
       let t = document.getElementById('gq-tip');
