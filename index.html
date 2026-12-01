@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v216</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v217</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3361,12 +3361,23 @@
       lines.forEach((l, k) => {
         if (!/桿號|桿|分歧|變壓器/.test(l) && !(k && /桿號|變壓器/.test(lines[k - 1]))) return;
         const r = /(?<![0-9A-Z])([A-Z]?)(\d{4})(?![0-9])/g; let q;
-        while ((q = r.exec(l))) if (!maps.some(x => x.n === q[2])) maps.push({ p: q[1] || 'G', n: q[2] });
+        while ((q = r.exec(l))) if (!maps.some(x => x.n === q[2])) maps[/接戶/.test(l) ? 'unshift' : 'push']({ p: q[1] || 'G', n: q[2] });
       });
-      const grids = [];
-      const rg = /(?<![A-Z])([A-H])([A-E])(\d{2})(\d{0,3})(?![0-9])/g;
-      lines.forEach(l => { let q; while ((q = rg.exec(l))) { const g = q[1] + q[2] + q[3]; if (!grids.includes(g)) grids.push(g); } });
-      maps.forEach(mp => grids.forEach(g => add('圖號', mp.p + mp.n + g, false)));   // 拆開寫的組合可能不只一種 → 不預設勾，讓人看照片選
+      // 座標碼排序：接戶桿那一支優先（工作是去接自備桿的那支電桿，不是變壓器桿）
+      //   加分：同一行或上一行有「接戶」、在圖面上又出現一次（手繪圖旁會寫 G4637 CE27）、出現在比較後面（接戶桿號那行在變壓器桿號下面）
+      const gs = new Map(); const rg = /(?<![A-Z])([A-H])([A-E])(\d{2})(\d{0,3})(?![0-9])/g;
+      lines.forEach((l, k) => { let q; while ((q = rg.exec(l))) {
+        const g = q[1] + q[2] + q[3], o = gs.get(g) || { g, n: 0, jh: false, last: 0 };
+        o.n++; o.last = k; if (/接戶/.test(l) || (k && /接戶/.test(lines[k - 1]))) o.jh = true;
+        if (maps.some(mp => l.includes(mp.n))) o.near = true;          // 跟圖號寫在一起（圖面標註「G4637 CE27」）
+        gs.set(g, o);
+      } });
+      const grids = [...gs.values()].map(o => Object.assign(o, { sc: (o.jh ? 4 : 0) + (o.n > 1 ? 2 : 0) + (o.near ? 2 : 0) }))
+        .sort((a, b) => (b.sc - a.sc) || (b.last - a.last));
+      const mp0 = maps[0];
+      grids.forEach(o => add('圖號', (mp0 ? mp0.p + mp0.n : '') + o.g, false));
+      if (mp0 && grids.length) { const best = out.find(c => c.v === mp0.p + mp0.n + grids[0].g); if (best) { best.on = true; best.kind = '接戶桿'; } }
+      maps.slice(1).forEach(mp => grids.forEach(o => add('圖號', mp.p + mp.n + o.g, false)));
       // 地址：同一行有「路／街／大道」且後面有「號」
       for (let line of all.split(/[\r\n]+/)) {
         line = line.replace(/\s+/g, '');
