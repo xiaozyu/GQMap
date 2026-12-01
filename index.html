@@ -506,7 +506,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v210</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v211</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3262,24 +3262,32 @@
       t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); if (ms !== 0) t._h = setTimeout(() => { t.style.display = 'none'; }, ms || 2500);
     }
     const GQ_SHORT_RE = /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\/\S+/;
-    async function gqResolveShortMap(u) {
-      const api = gqShortApi(); if (!api) return null;
+    async function gqResolveShortMap(u) {           // 回傳 {ll, name, fail}；fail = 服務連不到
+      const api = gqShortApi(); if (!api) return { fail: true };
       try {
-        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
         const r = await fetch(api + (api.includes('?') ? '&' : '?') + 'u=' + encodeURIComponent(u), { signal: ctl.signal }); clearTimeout(t);
         const j = await r.json();
-        return gqParseMapCoords((j.url || '') + ' ' + (j.hint || ''));
-      } catch (e) { console.warn('short link', e); return null; }
+        let ll = null;
+        if (isFinite(j.lat) && isFinite(j.lng) && j.lat > 21 && j.lat < 27 && j.lng > 117 && j.lng < 123) ll = { lat: +j.lat, lng: +j.lng };
+        if (!ll) ll = gqParseMapCoords((j.url || '') + ' ' + (j.hint || ''));
+        let name = j.name || '';
+        if (!name) { const m = String(j.url || '').match(/\/maps\/(?:place|search)\/([^\/?]+)/); if (m) { try { name = decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) {} } }
+        if (/°/.test(name) || /^-?\d+\.\d+,/.test(name)) name = '';   // 度分秒/座標當名字沒意義
+        return { ll, name, err: j.ok === false ? (j.err || '') : '' };
+      } catch (e) { console.warn('short link', e); return { fail: true }; }
     }
     async function gqAddFromShortLink(raw, targetIndex) {
       const m = String(raw).match(GQ_SHORT_RE); if (!m) return false;
       gqTip('📍 解析 Google 地圖短網址中…', 0);
-      const ll = await gqResolveShortMap(m[0]);
-      if (ll) { gqTip('✔ 已取得座標', 1500); return gqAddCoordTask(raw, ll, targetIndex); }
+      const res = await gqResolveShortMap(m[0]);
       const rest = String(raw).replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
-      if (rest && /[路街巷段號弄]/.test(rest)) { gqTip('短網址解不開，改用地址定位', 2500); return processAndSaveTaskInput(rest, targetIndex, 'G'); }
+      if (res.ll) { gqTip('✔ 已取得座標', 1500); return gqAddCoordTask(rest ? raw : (res.name || raw), res.ll, targetIndex); }
+      const addr = rest || res.name;
+      if (addr && /[路街巷段號弄]/.test(addr)) { gqTip('改用地址定位', 2500); return processAndSaveTaskInput(addr, targetIndex, 'G'); }
       gqTip('', 1);
-      await gqAlert((gqShortApi() ? '短網址解不開（展開服務沒回應）。' : '還沒設定短網址展開服務。') + '\n可以在 Google 地圖長按位置 → 複製上面的座標（例如 24.17935, 120.56620）貼進來。');
+      const why = !gqShortApi() ? '還沒設定短網址展開服務。' : res.fail ? '短網址解不開（展開服務連不到，可能沒網路）。' : '短網址展開了，但找不到座標' + (res.name ? '（' + res.name + '）' : '') + '。';
+      await gqAlert(why + '\n可以在 Google 地圖長按位置 → 複製上面的座標（例如 24.17935, 120.56620）貼進來。');
       return false;
     }
     async function gqAddCoordTask(raw, ll, targetIndex) {
