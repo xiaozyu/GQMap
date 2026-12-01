@@ -1,4 +1,4 @@
-// 巨擎導航：Google 地圖短網址展開 + 派工圖片文字辨識（v3）
+// 巨擎導航：Google 地圖短網址展開 + 派工圖片文字辨識（v4）
 // 文字辨識要先開服務：左邊「服務」旁的 ＋ → 選 Drive API → 新增（版本用預設即可）
 // 部署：Apps Script → 部署 → 管理部署作業 → 編輯(鉛筆) → 版本選「新版本」→ 部署（網址不變）
 // 執行身分：我；存取權：所有人
@@ -70,17 +70,30 @@ function doPost(e) {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (!body.ocr) return out_({ ok: false, err: '沒有圖片' });
     var blob = Utilities.newBlob(Utilities.base64Decode(body.ocr), 'image/jpeg', 'gq-ocr.jpg');
-    var id;
-    if (typeof Drive.Files.create === 'function') {   // Drive API v3（預設）
-      id = Drive.Files.create({ name: 'gq-ocr', mimeType: 'application/vnd.google-apps.document' }, blob, { ocrLanguage: 'zh-TW' }).id;
-    } else {                                           // Drive API v2
-      id = Drive.Files.insert({ title: 'gq-ocr', mimeType: 'image/jpeg' }, blob, { ocr: true, ocrLanguage: 'zh-TW' }).id;
-    }
+    var id = mk_(blob, 'zh') || mk_(blob, null);    // 先指定中文；不接受就不指定語言（雲端硬碟會自動判斷）
     var text = '';
     try { text = DocumentApp.openById(id).getBody().getText(); }
     finally { try { DriveApp.getFileById(id).setTrashed(true); } catch (x) {} }
     return out_({ ok: true, text: text });
   } catch (err) { return out_({ ok: false, err: String(err) }); }
+}
+
+function mk_(blob, lang) {
+  try {
+    if (typeof Drive.Files.create === 'function') {   // Drive API v3（預設）
+      var opt3 = lang ? { ocrLanguage: lang } : {};
+      return Drive.Files.create({ name: 'gq-ocr', mimeType: 'application/vnd.google-apps.document' }, blob, opt3).id;
+    }
+    var opt2 = { ocr: true }; if (lang) opt2.ocrLanguage = lang;   // Drive API v2
+    return Drive.Files.insert({ title: 'gq-ocr', mimeType: 'image/jpeg' }, blob, opt2).id;
+  } catch (e) { if (!lang) throw e; return null; }
+}
+
+// 在編輯器手動執行一次，讓 Google 跳出授權視窗（雲端硬碟、文件）
+function 授權() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+  DriveApp.getRootFolder();
+  DocumentApp.getActiveDocument;
 }
 
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
