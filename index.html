@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v230</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v231</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3431,6 +3431,24 @@
         return (zh[0] || en[0] || '').trim() || null;
       } catch (e) { return null; } finally { clearTimeout(tm); }
     }
+    // v231：圖號 → 路名（用工單同一套定位＋反查，結果快取；Nominatim 有限速，一次查一個）
+    const GQ_ROAD = new Map();
+    function gqCodeRoad(code) {
+      code = sanitizeTaipowerCode(String(code || '').toUpperCase());
+      if (!/^[A-Z]\d{4}[A-H][A-E]\d{2}/.test(code)) return Promise.resolve('');
+      if (GQ_ROAD.has(code)) return GQ_ROAD.get(code);
+      const tw = taipowerToTWD67(code); if (!tw) return Promise.resolve('');
+      const w = twd67ToWGS84(tw[0], tw[1]);
+      const pr = fetchCleanAddress(w.lat, w.lng).then(r => r || '').catch(() => '');
+      GQ_ROAD.set(code, pr); return pr;
+    }
+    async function gqItemRoad(it) {                                   // 依目前文字查路名，查到就更新畫面
+      const p = gqParseHand(it.text); const key = p.code || '';
+      if (!key) { it.road = ''; it.roadKey = ''; if (it.onDone) it.onDone(); return; }
+      if (it.roadKey === key) return; it.roadKey = key; it.road = '…';
+      if (it.onDone) it.onDone();
+      const r = await gqCodeRoad(key); if (it.roadKey === key) { it.road = r; if (it.onDone) it.onDone(); }
+    }
     async function gqHandRecog(it) {
       if (!it.strokes.length) return;
       const sig = it.strokes.reduce((n, s) => n + s.length, 0) + ':' + it.strokes.length; if (it.sig === sig && it.text) return; it.sig = sig;
@@ -3442,6 +3460,7 @@
       }
       if (line && !it.edited) it.text = line;
       it.busy = false; if (it.onDone) it.onDone();
+      gqItemRoad(it);
     }
     // v223：直接寫在照片上 — 手指／筆寫字，兩指縮放拖動；有用 S Pen 時改成「筆寫字、單指拖照片」
     function gqShotFlow(items) {
@@ -3455,6 +3474,7 @@
           '<canvas class="sf-ink" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>' +
           '<div style="position:absolute;left:8px;top:8px;display:flex;gap:6px"><div class="sf-n" style="' + rb + ';display:flex;align-items:center"></div><button class="sf-mode" style="' + rb + '"></button></div>' +
           '<div style="position:absolute;right:8px;top:8px;display:flex;gap:6px"><button class="sf-rl" style="' + rb + ';width:44px;padding:0;font-size:20px">⟲</button><button class="sf-rr" style="' + rb + ';width:44px;padding:0;font-size:20px">⟳</button></div>' +
+          '<div class="sf-road" style="position:absolute;left:50%;top:60px;transform:translateX(-50%);max-width:92%;display:none;padding:6px 14px;border-radius:12px;background:rgba(0,0,0,.72);color:#fff;font:800 16px sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none"></div>' +
           '<div class="sf-hint" style="position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:6px 14px;border-radius:12px;background:rgba(0,0,0,.7);color:#fde047;font:800 14px sans-serif;white-space:nowrap;pointer-events:none"></div>' +
         '</div>' +
         '<div style="display:flex;flex-direction:column;gap:6px;padding:8px;background:#0f172a;border-top:1px solid #334155">' +
@@ -3489,15 +3509,17 @@
       }
       let rt = 0, t0 = 0;
       const scheduleRecog = () => { const it = items[cur]; it.edited = false; it.padW = ph.clientWidth; it.padH = ph.clientHeight; clearTimeout(rt); rt = setTimeout(() => gqHandRecog(it), 650); };
-      tx.addEventListener('input', () => { items[cur].text = tx.value; items[cur].edited = true; });
+      let rdT = 0; const roadEl = ov.querySelector('.sf-road');
+      const showRoad = () => { const it = items[cur], p = gqParseHand(it.text); if (!p.code) { roadEl.style.display = 'none'; return; } roadEl.style.display = ''; roadEl.textContent = p.code + (p.time ? ' ' + p.time : '') + '　📍 ' + (it.road === '…' || it.road == null ? '查路名中…' : (it.road || '查不到路名')); };
+      tx.addEventListener('input', () => { const it = items[cur]; it.text = tx.value; it.edited = true; clearTimeout(rdT); rdT = setTimeout(() => gqItemRoad(it), 700); showRoad(); });
       function render() {
         const it = items[cur], last = cur === items.length - 1;
         ov.querySelector('.sf-n').textContent = (cur + 1) + ' / ' + items.length;
         tx.value = it.text || ''; st.textContent = it.busy ? '辨識中…' : (it.err ? '⚠ 失敗' : '辨識：');
         const nx = ov.querySelector('.sf-next'); nx.textContent = last ? '✔ 完成' : '下一張 ▶'; nx.style.background = last ? '#16a34a' : '#2563eb';
         const pv = ov.querySelector('.sf-prev'); pv.disabled = !cur; pv.style.opacity = cur ? 1 : .4;
-        items.forEach(x => { x.onDone = () => { if (x !== items[cur]) return; if (!x.edited && !x.busy) tx.value = x.text || ''; st.textContent = x.busy ? '辨識中…' : (x.err ? '⚠ 失敗' : '辨識：'); }; });
-        drawInk(); setMode();
+        items.forEach(x => { x.onDone = () => { if (x !== items[cur]) return; if (!x.edited && !x.busy) tx.value = x.text || ''; st.textContent = x.busy ? '辨識中…' : (x.err ? '⚠ 失敗' : '辨識：'); showRoad(); }; });
+        drawInk(); setMode(); showRoad(); if (it.text && it.roadKey == null) gqItemRoad(it);
       }
       const go = (d) => { clearTimeout(rt); const it = items[cur]; if (it.strokes.length && !it.busy && !it.edited) gqHandRecog(it); cur += d; render(); showImg(); };
       ov.querySelector('.sf-prev').onclick = () => { if (cur) go(-1); };
@@ -3571,14 +3593,14 @@
     // 最後一頁：全部列出來，可以改字，再一次加入
     function gqShotSummary(items) {
       const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      const desc = (txt) => { const p = gqParseHand(txt); return (p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : ''); };
+      const desc = (txt, it) => { const p = gqParseHand(txt); return (p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : '') + (p.code && it && it.road && it.road !== '…' && gqParseHand(it.text).code === p.code ? '・📍' + it.road : ''); };
       const fromInbox = items.some(x => x.inboxId);
       const ov = document.createElement('div'); ov.className = 'gq-overlay';
       ov.innerHTML = '<div class="gq-sheet" style="max-height:calc(100dvh - 32px);overflow-y:auto;max-width:520px">' +
         '<div style="font-weight:800;font-size:17px;color:#38bdf8">確認 ' + items.length + ' 件</div>' +
         items.map((it, i) => '<div style="display:flex;gap:8px;align-items:center"><img src="' + it.url + '" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#fff">' +
           '<div style="flex:1;min-width:0"><input data-i="' + i + '" value="' + esc(it.text || '') + '" placeholder="（沒寫：只存照片）" style="width:100%;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 17px sans-serif;padding:8px">' +
-          '<div data-p="' + i + '" style="color:#94a3b8;font-size:12px;margin-top:2px">' + esc(desc(it.text)) + '</div></div></div>').join('') +
+          '<div data-p="' + i + '" style="color:#94a3b8;font-size:12px;margin-top:2px">' + esc(desc(it.text, it)) + '</div></div></div>').join('') +
         '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="gq-btn" data-k="back">◀ 回去改</button>' +
         '<button class="gq-btn primary" data-k="box">📥 ' + (fromInbox ? '存回案件匣' : '存進案件匣') + '</button>' +
         '<button class="gq-btn ok" data-k="ok">➕ 排進今天</button></div></div>';
@@ -3637,8 +3659,9 @@
         const pid = it.pid || ('tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
         if (!it.pid) { try { await tdPut('photos', pid, it.url); } catch (e) {} }
         let th = ''; try { th = await gqThumb(it.url); } catch (e) {}
-        if (it.inboxId) { const o = a.find(x => x.id === it.inboxId); if (o) { o.text = it.text || ''; continue; } }
-        a.push({ id: 'ib' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid, th, text: it.text || '', t: Date.now() });
+        const road = it.road && it.road !== '…' ? it.road : '';
+        if (it.inboxId) { const o = a.find(x => x.id === it.inboxId); if (o) { o.text = it.text || ''; o.road = road; continue; } }
+        a.push({ id: 'ib' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid, th, text: it.text || '', road, t: Date.now() });
       }
       gqInboxSet(a);
     }
@@ -3732,7 +3755,7 @@
                 '<div style="width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:' + (on ? '#22c55e' : '#1e293b') + ';color:#fff;font:900 18px sans-serif">' + (on ? '✓' : '') + '</div>' +
                 '<img data-v="' + x.id + '" src="' + (x.th || '') + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none;background:#fff">' +
                 '<div style="flex:1;min-width:0"><div style="color:' + (x.text ? '#facc15' : '#64748b') + ';font:800 16px sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.text || '（還沒寫圖號）') + '</div>' +
-                '<div style="color:#94a3b8;font-size:12px">' + esc([p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : ''), p.time, '拍於 ' + new Date(x.t).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })].filter(Boolean).join('・')) + '</div></div></div>'; }).join('')
+                '<div style="color:#94a3b8;font-size:12px">' + esc([p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : ''), p.time, x.road ? '📍' + x.road : '', '拍於 ' + new Date(x.t).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })].filter(Boolean).join('・')) + '</div></div></div>'; }).join('')
               : '<div style="color:#64748b;text-align:center;margin-top:40px;font:700 15px sans-serif;line-height:1.8">匣裡沒有案件<br>按「📷 連拍」把拿到的案件一張張拍進來<br>拍完手寫圖號，之後再勾選排進當天</div>') +
           '</div>' +
           '<div style="display:flex;gap:6px;padding:8px;border-top:1px solid #334155">' +
@@ -3745,11 +3768,11 @@
         ov.querySelector('[data-k="pick"]').onclick = () => { close(); gqPickFiles(); };
         ov.querySelectorAll('[data-id]').forEach(r => r.onclick = (e) => {
           const id = r.dataset.id;
-          if (e.target.dataset.v) { const x = gqInboxGet().find(y => y.id === id); if (x) gqPhotoView([x.pid], 0, [x.text || '（還沒寫圖號）']); return; }   // 點縮圖看大圖
+          if (e.target.dataset.v) { const x = gqInboxGet().find(y => y.id === id); if (x) gqPhotoView([x.pid], 0, [(x.text || '（還沒寫圖號）') + (x.road ? '　📍' + x.road : '')]); return; }   // 點縮圖看大圖
           sel.has(id) ? sel.delete(id) : sel.add(id); render();
         });
         ov.querySelector('[data-k="all"]').onclick = () => { if (sel.size === a.length) sel.clear(); else a.forEach(x => sel.add(x.id)); render(); };
-        const picked = async () => { const out = []; for (const x of gqInboxGet().filter(y => sel.has(y.id))) { const url = await tdPhoto(x.pid).catch(() => null) || await tdGet('photos', x.pid).catch(() => null); if (url) out.push({ url, pid: x.pid, inboxId: x.id, text: x.text, strokes: [], busy: false, edited: !!x.text }); } return out; };
+        const picked = async () => { const out = []; for (const x of gqInboxGet().filter(y => sel.has(y.id))) { const url = await tdPhoto(x.pid).catch(() => null) || await tdGet('photos', x.pid).catch(() => null); if (url) out.push({ url, pid: x.pid, inboxId: x.id, text: x.text, road: x.road || '', roadKey: x.road ? gqParseHand(x.text).code : null, strokes: [], busy: false, edited: !!x.text }); } return out; };
         ov.querySelector('[data-k="del"]').onclick = async () => { if (!sel.size || !(await gqConfirm('刪掉 ' + sel.size + ' 件？（照片一起刪）', { okText: '刪除' }))) return; const gone = gqInboxGet().filter(x => sel.has(x.id)); gqInboxSet(gqInboxGet().filter(x => !sel.has(x.id))); gone.forEach(x => { try { tdDel('photos', x.pid).catch(() => {}); } catch (e) {} }); sel.clear(); render(); };
         ov.querySelector('[data-k="write"]').onclick = async () => { if (!sel.size) return; const its = await picked(); close(); its.inboxWrite = true; gqShotFlow(its); };
         ov.querySelector('[data-k="today"]').onclick = async () => {
@@ -3760,6 +3783,10 @@
         };
       }
       render();
+      (async () => {                                                   // 匣裡有圖號但還沒路名的 → 背景補查
+        for (const x of gqInboxGet()) { if (x.road || !document.body.contains(ov)) continue; const p = gqParseHand(x.text); if (!p.code) continue;
+          const r = await gqCodeRoad(p.code); if (!r) continue; const a = gqInboxGet(), y = a.find(z => z.id === x.id); if (y) { y.road = r; gqInboxSet(a); if (document.body.contains(ov)) render(); } }
+      })();
     }
     function gqPickFiles() { const inp = document.getElementById('gq-pick'); inp.value = ''; inp.click(); }
     window.gqPhotoViewUrl = (u) => {                                    // 確認畫面裡點縮圖：先暫存再用同一個檢視器
