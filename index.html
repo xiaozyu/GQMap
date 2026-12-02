@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v226</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v227</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3556,6 +3556,14 @@
       requestAnimationFrame(() => { sizeInk(); render(); showImg(); });
       addEventListener('resize', () => { if (document.body.contains(ov)) { sizeInk(); fit(); apply(); } });
     }
+    // 新工單依時段插到對的位置（不動你手動排過的順序；沒時段的放最後）
+    function gqPlaceByTime(t) {
+      const k = tasks.indexOf(t); if (k < 0 || !t.time) return;
+      const h = parseInt(t.time, 10); tasks.splice(k, 1);
+      let at = tasks.findIndex(x => x.time && parseInt(x.time, 10) > h);
+      if (at < 0) { at = tasks.findIndex(x => !x.time); if (at < 0) at = tasks.length; }
+      tasks.splice(at, 0, t);
+    }
     // 最後一頁：全部列出來，可以改字，再一次加入
     function gqShotSummary(items) {
       const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3572,18 +3580,25 @@
       ov.querySelector('[data-k="ok"]').onclick = async () => {
         ov.querySelectorAll('input[data-i]').forEach(inp => { items[+inp.dataset.i].text = inp.value; });
         ov.remove();
-        let nT = 0;
+        let nT = 0, nUp = 0;
         for (let i = 0; i < items.length; i++) {
           const it = items[i], p = gqParseHand(it.text), key = p.code || p.addr;
           gqTip('加入中 ' + (i + 1) + ' / ' + items.length, 0);
           let target = null;
           if (key) {
-            target = tasks.find(t => (p.code && sanitizeTaipowerCode(t.code) === p.code) || (!p.code && String(t.note || '').replace(/\s/g, '') === p.addr));
+            // v227：重複判斷 — 同一支桿（9 碼和 11 碼前 9 碼相同也算同一件）或同一個地址 → 補資料，不另建
+            const c9 = p.code ? p.code.slice(0, 9) : '', nA = (x) => String(x || '').replace(/\s/g, '').replace(/^台中市|^臺中市/, '');
+            target = tasks.find(t => (c9 && t.code !== '📍地址導航' && sanitizeTaipowerCode(t.code).slice(0, 9) === c9) || (!p.code && p.addr && nA(t.note).includes(nA(p.addr))));
             if (!target) {
               const before = new Set(tasks);
               try { await processAndSaveTaskInput(key + (p.time ? ' ' + p.time : ''), null, 'G'); } catch (e) {}
-              target = tasks.find(t => !before.has(t)) || null; if (target) nT++;
-            } else if (p.time && !target.time) target.time = p.time;
+              target = tasks.find(t => !before.has(t)) || null;
+              if (target) { nT++; gqPlaceByTime(target); }
+            } else {
+              if (p.time && !target.time) target.time = p.time;                       // 只補空白的欄位，原本有的不蓋掉
+              if (p.code && p.code.length > sanitizeTaipowerCode(target.code).length) target.code = p.code;   // 9 碼升級成 11 碼（更準）
+              nUp++;
+            }
           }
           if (!target) { target = { code: '📍地址導航', time: p.time || '', note: it.text || '設計工單照片', isND: false, lat: null, lng: null, approx: true, manual: false }; tasks.push(target); nT++; }
           const pid = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -3592,7 +3607,7 @@
           target.photos = (target.photos || []).concat(pid);
         }
         saveTasks(); renderTasks(true); try { window.syTaskPush && window.syTaskPush(); } catch (e) {}
-        gqTip('✔ ' + items.length + ' 張照片已建案' + (nT ? '（新增 ' + nT + ' 筆）' : ''), 3000);
+        gqTip('✔ ' + items.length + ' 張照片：新增 ' + nT + ' 件' + (nUp ? '、補到既有 ' + nUp + ' 件' : ''), 3500);
       };
     }
     window.gqPhotoViewUrl = (u) => {                                    // 確認畫面裡點縮圖：先暫存再用同一個檢視器
