@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v224</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v225</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -6390,7 +6390,6 @@
       });
       ov.addEventListener('pointermove', (e) => {
         if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (selMode && sel && P.size === 1) { const r = ph.getBoundingClientRect(); sel.x1 = e.clientX - r.left; sel.y1 = e.clientY - r.top; Object.assign(box.style, { display: '', left: Math.min(sel.x0, sel.x1) + 'px', top: Math.min(sel.y0, sel.y1) + 'px', width: Math.abs(sel.x1 - sel.x0) + 'px', height: Math.abs(sel.y1 - sel.y0) + 'px' }); return; }
         if (pinch && P.size >= 2) {
           const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
           s = pinch.s; tx = pinch.tx + (cx - pinch.cx); ty = pinch.ty + (cy - pinch.cy); zoomAt(pinch.s * d / pinch.d, cx, cy); moved = true; apply(false);
