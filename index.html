@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v227</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v228</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -6362,26 +6362,60 @@
     window.todoPhotoBig = (id, start) => { const t = TD.list.get(id); if (t && (t.photos || []).length) gqPhotoView(t.photos, start); };
     // v226：從工單列開照片 → 把今天所有有照片的工單串起來，左右滑直接換上一件／下一件，照片上標出是哪一件
     window.gqTaskPhotoView = (idx) => {
-      const ids = [], labels = []; let start = 0;
+      const ids = [], labels = [], refs = []; let start = 0;
+      const lab = (k, j) => { const t = tasks[k]; const name = t.code === '📍地址導航' ? cleanAndFixAddress(t.note || '') : t.code + ' ' + cleanAndFixAddress(t.note || ''); return '#' + (k + 1) + (t.time ? ' ' + t.time : '') + ' ' + name + ((t.photos.length > 1) ? '（' + (j + 1) + '/' + t.photos.length + '）' : ''); };
       tasks.forEach((t, k) => (t.photos || []).forEach((pid, j) => {
         if (k === idx && j === 0) start = ids.length;
-        ids.push(pid);
-        const name = t.code === '📍地址導航' ? cleanAndFixAddress(t.note || '') : t.code + ' ' + cleanAndFixAddress(t.note || '');
-        labels.push('#' + (k + 1) + (t.time ? ' ' + t.time : '') + ' ' + name + ((t.photos.length > 1) ? '（' + (j + 1) + '/' + t.photos.length + '）' : ''));
+        ids.push(pid); refs.push([k, j]); labels.push(lab(k, j));
       }));
-      if (ids.length) gqPhotoView(ids, start, labels);
+      if (ids.length) gqPhotoView(ids, start, labels, { refs, lab });
     };
-    window.gqPhotoView = async (ids0, start, labels) => {             // v214：工單照片（設計工單）也用這個檢視器
+    window.gqPhotoView = async (ids0, start, labels, meta) => {       // v214：工單照片（設計工單）也用這個檢視器；meta = 工單對應（可改圖號）
       const ids = (ids0 || []).slice(); if (!ids.length) return;
       const urls = new Array(ids.length).fill(null);
       const ov = document.createElement('div');
       ov.style.cssText = 'position:fixed;inset:0;z-index:100001;background:#000;touch-action:none;user-select:none;overflow:hidden';
       ov.innerHTML = `<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;max-width:none">
-        <div class="pv-n" style="position:absolute;left:12px;right:64px;top:12px;display:flex;justify-content:center;pointer-events:none"><span style="padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font:800 15px sans-serif;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></div>
+        <div class="pv-n" style="position:absolute;left:12px;right:64px;top:12px;display:flex;justify-content:center;gap:6px;pointer-events:none"><span style="padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font:800 15px sans-serif;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button class="pv-ed" style="display:none;pointer-events:auto;flex:none;height:34px;padding:0 12px;border-radius:12px;border:none;background:#2563eb;color:#fff;font:800 14px sans-serif">✏️ 改</button></div>
         <button class="pv-x" style="position:absolute;right:12px;top:10px;width:44px;height:44px;border-radius:22px;border:none;background:rgba(255,255,255,.18);color:#fff;font:700 22px/1 sans-serif">✕</button>
         <div class="pv-tip" style="position:absolute;left:50%;bottom:22px;transform:translateX(-50%);padding:5px 12px;border-radius:12px;background:rgba(0,0,0,.55);color:#cbd5e1;font:600 12px sans-serif;white-space:nowrap;transition:opacity .6s">兩指放大・雙擊放大／還原・左右滑換張</div>`;
       document.body.appendChild(ov);
-      const img = ov.querySelector('img'), num = ov.querySelector('.pv-n span');
+      const img = ov.querySelector('img'), num = ov.querySelector('.pv-n span'), edBtn = ov.querySelector('.pv-ed');
+      if (meta && meta.refs) {
+        edBtn.style.display = '';
+        edBtn.onclick = (ev) => {                                     // v228：看圖發現圖號打錯 → 直接在這裡改
+          ev.stopPropagation();
+          const [k, j] = meta.refs[i], t = tasks[k]; if (!t) return;
+          const isAddr = t.code === '📍地址導航', esc = (x) => String(x || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+          const box = document.createElement('div');
+          box.style.cssText = 'position:absolute;left:0;right:0;bottom:0;z-index:5;display:flex;justify-content:center;padding:10px;pointer-events:none';   // 貼在下方、不遮照片，邊看邊改
+          const ip = 'width:100%;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 18px sans-serif;padding:10px;margin-top:4px;user-select:text';
+          box.innerHTML = '<div class="pv-edp" style="pointer-events:auto;width:min(96vw,460px);background:rgba(15,23,42,.94);border:1px solid #334155;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px">' +
+            '<div style="color:#38bdf8;font:800 16px sans-serif">修改 #' + (k + 1) + '</div>' +
+            '<label style="color:#94a3b8;font:700 12px sans-serif">圖號座標' + (isAddr ? '（目前是地址導航，填了就改成圖號）' : '') + '<input data-f="code" value="' + esc(isAddr ? '' : t.code) + '" style="' + ip + '" autocapitalize="characters"></label>' +
+            '<label style="color:#94a3b8;font:700 12px sans-serif">時段（如 0810）<input data-f="time" value="' + esc(t.time) + '" inputmode="numeric" style="' + ip + '"></label>' +
+            '<label style="color:#94a3b8;font:700 12px sans-serif">地址／備註<input data-f="note" value="' + esc(t.note) + '" style="' + ip + ';color:#e2e8f0"></label>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end"><button data-k="x" style="height:44px;padding:0 16px;border-radius:10px;border:1px solid #475569;background:transparent;color:#fff;font:800 15px sans-serif">取消</button><button data-k="ok" style="height:44px;padding:0 20px;border-radius:10px;border:none;background:#16a34a;color:#fff;font:800 15px sans-serif">✔ 存</button></div></div>';
+          ov.appendChild(box);
+          ['pointerdown', 'pointermove', 'pointerup', 'wheel'].forEach(n => box.querySelector('.pv-edp').addEventListener(n, e => e.stopPropagation()));
+          const f = (n) => box.querySelector('[data-f="' + n + '"]').value.trim();
+          box.querySelector('[data-k="x"]').onclick = () => box.remove();
+          box.querySelector('[data-k="ok"]').onclick = () => {
+            const rawCode = f('code'), rawTime = f('time'), note = f('note');
+            if (rawCode) {
+              const pc = gqParseHand(rawCode).code || sanitizeTaipowerCode(rawCode.toUpperCase().replace(/\s+/g, ''));
+              if (!/^[A-Z]\d{4}[A-H][A-E]\d{2}/.test(pc)) { gqTip('圖號格式不對：' + rawCode, 2500); return; }
+              t.code = pc; t.isND = false; t.lat = null; t.lng = null; t.approx = false; t.manual = false;   // 位置改由圖號重新算
+            }
+            if (rawTime !== t.time) { const pt = gqParseHand('X ' + rawTime).time; t.time = pt || (/^\d{2}-\d{2}$/.test(rawTime) ? rawTime : (rawTime ? t.time : '')); }
+            t.note = note;
+            saveTasks(); renderTasks(false);
+            meta.refs.forEach(([kk, jj], n) => { if (kk === k) labels[n] = meta.lab(kk, jj); });
+            num.textContent = labels[i]; box.remove(); gqTip('✔ 已修改 #' + (k + 1), 1800);
+          };
+          setTimeout(() => box.querySelector('[data-f="code"]').focus(), 50);
+        };
+      }
       let i = Math.max(0, Math.min(ids.length - 1, start || 0)), W = 0, H = 0, base = 1, s = 1, tx = 0, ty = 0, sw = 0;
       const vw = () => ov.clientWidth, vh = () => ov.clientHeight;
       const apply = (anim) => { img.style.transition = anim ? 'transform .22s ease-out' : 'none'; img.style.transform = `translate(${tx + sw}px,${ty}px) scale(${base * s})`; };
@@ -6408,7 +6442,7 @@
       };
       const P = new Map(); let pinch = null, pan = null, lastTap = 0, moved = false;
       ov.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('.pv-x')) return;
+        if (e.target.closest('.pv-x') || e.target.closest('.pv-ed')) return;
         ov.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false;
         ov.querySelector('.pv-tip').style.opacity = '0';
         if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, tx, ty }; pan = null; }
