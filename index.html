@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v228</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v229</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3507,7 +3507,11 @@
       let erasing = false; const erBtn = ov.querySelector('.sf-er');
       erBtn.onclick = () => { erasing = !erasing; erBtn.style.background = erasing ? '#ca8a04' : '#475569'; hint.textContent = erasing ? '🧽 擦子：劃過要擦的筆畫' : ''; if (!erasing) setMode(); };
       const eraseAt = (x, y) => { const it = items[cur], n = it.strokes.length; it.strokes = it.strokes.filter(st => !st.some(p => Math.hypot(p[0] - x, p[1] - y) < 22)); if (it.strokes.length !== n) { drawInk(); it.dirtyErase = true; } };
-      ov.querySelector('.sf-x').onclick = async () => { if (await gqConfirm('放棄這 ' + items.length + ' 張照片？', { okText: '放棄' })) ov.remove(); };
+      ov.querySelector('.sf-x').onclick = async () => {               // v229：離開不丟照片 → 新拍的自動存進案件匣（寫了的字一起存）
+        clearTimeout(rt); ov.remove();
+        if (items.some(x => !x.inboxId)) { await gqInboxAdd(items); gqTip('📥 已存進案件匣，之後再寫', 2500); }
+        else { await gqInboxAdd(items.filter(x => x.text)); }
+      };
       ov.querySelector('.sf-rl').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, -90); showImg(); };
       ov.querySelector('.sf-rr').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, 90); showImg(); };
       async function finish() {
@@ -3567,19 +3571,27 @@
     // 最後一頁：全部列出來，可以改字，再一次加入
     function gqShotSummary(items) {
       const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const desc = (txt) => { const p = gqParseHand(txt); return (p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : ''); };
+      const fromInbox = items.some(x => x.inboxId);
       const ov = document.createElement('div'); ov.className = 'gq-overlay';
       ov.innerHTML = '<div class="gq-sheet" style="max-height:calc(100dvh - 32px);overflow-y:auto;max-width:520px">' +
         '<div style="font-weight:800;font-size:17px;color:#38bdf8">確認 ' + items.length + ' 件</div>' +
-        items.map((it, i) => { const p = gqParseHand(it.text); return '<div style="display:flex;gap:8px;align-items:center"><img src="' + it.url + '" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#fff">' +
+        items.map((it, i) => '<div style="display:flex;gap:8px;align-items:center"><img src="' + it.url + '" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#fff">' +
           '<div style="flex:1;min-width:0"><input data-i="' + i + '" value="' + esc(it.text || '') + '" placeholder="（沒寫：只存照片）" style="width:100%;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 17px sans-serif;padding:8px">' +
-          '<div data-p="' + i + '" style="color:#94a3b8;font-size:12px;margin-top:2px">' + esc(p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : '') + '</div></div></div>'; }).join('') +
-        '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="gq-btn" data-k="back">◀ 回去改</button><button class="gq-btn ok" data-k="ok">✔ 全部加入</button></div></div>';
+          '<div data-p="' + i + '" style="color:#94a3b8;font-size:12px;margin-top:2px">' + esc(desc(it.text)) + '</div></div></div>').join('') +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="gq-btn" data-k="back">◀ 回去改</button>' +
+        '<button class="gq-btn primary" data-k="box">📥 ' + (fromInbox ? '存回案件匣' : '存進案件匣') + '</button>' +
+        '<button class="gq-btn ok" data-k="ok">➕ 排進今天</button></div></div>';
       document.body.appendChild(ov);
-      ov.querySelectorAll('input[data-i]').forEach(inp => inp.oninput = () => { const p = gqParseHand(inp.value); ov.querySelector('[data-p="' + inp.dataset.i + '"]').textContent = (p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : '')) + (p.time ? '・' + p.time : ''); });
-      ov.querySelector('[data-k="back"]').onclick = () => { ov.querySelectorAll('input[data-i]').forEach(inp => { items[+inp.dataset.i].text = inp.value; items[+inp.dataset.i].edited = true; }); ov.remove(); gqShotFlow(items); };
-      ov.querySelector('[data-k="ok"]').onclick = async () => {
-        ov.querySelectorAll('input[data-i]').forEach(inp => { items[+inp.dataset.i].text = inp.value; });
-        ov.remove();
+      const sync = () => ov.querySelectorAll('input[data-i]').forEach(inp => { items[+inp.dataset.i].text = inp.value; });
+      ov.querySelectorAll('input[data-i]').forEach(inp => inp.oninput = () => { ov.querySelector('[data-p="' + inp.dataset.i + '"]').textContent = desc(inp.value); });
+      ov.querySelector('[data-k="back"]').onclick = () => { sync(); items.forEach(x => x.edited = true); ov.remove(); gqShotFlow(items); };
+      const bx = ov.querySelector('[data-k="box"]');
+      if (bx) bx.onclick = async () => { sync(); ov.remove(); await gqInboxAdd(items); gqTip('📥 ' + items.length + ' 件存進案件匣', 2500); gqInbox(); };
+      ov.querySelector('[data-k="ok"]').onclick = async () => { sync(); ov.remove(); await gqCommitItems(items); };
+    }
+    // 把確認好的照片＋手寫內容排進今天的工單（重複的補資料、新件依時段插入），案件匣來的就從匣裡拿掉
+    async function gqCommitItems(items) {
         let nT = 0, nUp = 0;
         for (let i = 0; i < items.length; i++) {
           const it = items[i], p = gqParseHand(it.text), key = p.code || p.addr;
@@ -3595,21 +3607,134 @@
               target = tasks.find(t => !before.has(t)) || null;
               if (target) { nT++; gqPlaceByTime(target); }
             } else {
-              if (p.time && !target.time) target.time = p.time;                       // 只補空白的欄位，原本有的不蓋掉
-              if (p.code && p.code.length > sanitizeTaipowerCode(target.code).length) target.code = p.code;   // 9 碼升級成 11 碼（更準）
+              if (p.time && !target.time) target.time = p.time;
+              if (p.code && p.code.length > sanitizeTaipowerCode(target.code).length) target.code = p.code;
               nUp++;
             }
           }
           if (!target) { target = { code: '📍地址導航', time: p.time || '', note: it.text || '設計工單照片', isND: false, lat: null, lng: null, approx: true, manual: false }; tasks.push(target); nT++; }
-          const pid = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-          try { await tdPut('photos', pid, it.url); } catch (e) {}
+          const pid = it.pid || ('tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+          if (!it.pid) { try { await tdPut('photos', pid, it.url); } catch (e) {} }
           tdCloudPhotoPut(pid, it.url);
-          target.photos = (target.photos || []).concat(pid);
+          if (!(target.photos || []).includes(pid)) target.photos = (target.photos || []).concat(pid);
         }
+        const done = new Set(items.map(x => x.inboxId).filter(Boolean));
+        if (done.size) gqInboxSet(gqInboxGet().filter(x => !done.has(x.id)));
         saveTasks(); renderTasks(true); try { window.syTaskPush && window.syTaskPush(); } catch (e) {}
-        gqTip('✔ ' + items.length + ' 張照片：新增 ' + nT + ' 件' + (nUp ? '、補到既有 ' + nUp + ' 件' : ''), 3500);
+        gqTip('✔ ' + items.length + ' 張：新增 ' + nT + ' 件' + (nUp ? '、補到既有 ' + nUp + ' 件' : ''), 3500);
+    }
+    // ==================================================================
+    //  v229：📥 案件匣 — 服務所一次拿一疊案件：App 內相機連拍（不存進手機相簿）→ 手寫圖號 → 存進匣裡
+    //   之後在匣裡勾要做的 → 排進今天；照片存在 App 自己的資料庫（tpc_inbox 清單 + IndexedDB 照片）
+    // ==================================================================
+    const gqInboxGet = () => { try { return JSON.parse(localStorage.getItem('tpc_inbox') || '[]'); } catch (e) { return []; } };
+    const gqInboxSet = (a) => { localStorage.setItem('tpc_inbox', JSON.stringify(a)); gqInboxBadge(); };
+    function gqInboxBadge() { const b = document.getElementById('btn-ocr'); if (b) { const n = gqInboxGet().length; b.textContent = n ? '📥 案件 ' + n : '📷 拍照'; } }
+    async function gqThumb(url) { const im = new Image(); im.src = url; await im.decode(); const k = 240 / Math.max(im.naturalWidth, im.naturalHeight); const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.7); }
+    async function gqInboxAdd(items) {
+      const a = gqInboxGet();
+      for (const it of items) {
+        const pid = it.pid || ('tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+        if (!it.pid) { try { await tdPut('photos', pid, it.url); } catch (e) {} }
+        let th = ''; try { th = await gqThumb(it.url); } catch (e) {}
+        if (it.inboxId) { const o = a.find(x => x.id === it.inboxId); if (o) { o.text = it.text || ''; continue; } }
+        a.push({ id: 'ib' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid, th, text: it.text || '', t: Date.now() });
+      }
+      gqInboxSet(a);
+    }
+    // App 內相機：連續按快門，照片只進 App
+    async function gqCamera() {
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }); }
+      catch (e) { gqAlert('開不了相機：' + e.message + '\n（要允許巨擎導航使用相機）'); return; }
+      const track = stream.getVideoTracks()[0];
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;inset:0;z-index:5600;background:#000;display:flex;flex-direction:column;touch-action:none;user-select:none';
+      ov.innerHTML = '<div style="position:relative;flex:1;min-height:0;overflow:hidden"><video playsinline muted autoplay style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000"></video>' +
+        '<div class="cm-fl" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s"></div>' +
+        '<div class="cm-n" style="position:absolute;left:12px;top:12px;padding:6px 12px;border-radius:14px;background:rgba(0,0,0,.6);color:#fff;font:800 16px sans-serif">0 張</div>' +
+        '<button class="cm-torch" style="position:absolute;right:12px;top:10px;width:48px;height:48px;border-radius:24px;border:none;background:rgba(0,0,0,.6);color:#fff;font:22px sans-serif">🔦</button></div>' +
+        '<div style="height:120px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;background:#000">' +
+          '<button class="cm-x" style="width:64px;height:48px;border-radius:12px;border:1px solid #475569;background:transparent;color:#fff;font:800 16px sans-serif">取消</button>' +
+          '<button class="cm-shot" style="width:78px;height:78px;border-radius:39px;border:5px solid #fff;background:#e2e8f0"></button>' +
+          '<button class="cm-ok" style="min-width:64px;height:48px;border-radius:12px;border:none;background:#16a34a;color:#fff;font:800 16px sans-serif;padding:0 10px;background-size:cover;background-position:center">完成</button></div>';
+      document.body.appendChild(ov);
+      const v = ov.querySelector('video'); v.srcObject = stream; await v.play().catch(() => {});
+      const shots = [], jobs = []; let torch = false;
+      const stop = () => { stream.getTracks().forEach(t => t.stop()); ov.remove(); };
+      const ic = ('ImageCapture' in window) ? new ImageCapture(track) : null;
+      ov.querySelector('.cm-torch').onclick = async () => { torch = !torch; try { await track.applyConstraints({ advanced: [{ torch }] }); } catch (e) { gqTip('這支手機不支援補光', 1500); } };
+      ov.querySelector('.cm-shot').onclick = () => {
+        const fl = ov.querySelector('.cm-fl'); fl.style.opacity = '.7'; setTimeout(() => fl.style.opacity = '0', 120);
+        if (navigator.vibrate) navigator.vibrate(30);
+        const job = (async () => {
+          let blob = null;
+          if (ic) { try { blob = await ic.takePhoto(); } catch (e) {} }
+          if (!blob) { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); }
+          const url = await gqSheetShrink(blob); shots.push(url);
+          ov.querySelector('.cm-n').textContent = shots.length + ' 張';
+          const ok = ov.querySelector('.cm-ok'); ok.style.backgroundImage = 'linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url(' + url + ')';
+        })();
+        jobs.push(job);
+      };
+      ov.querySelector('.cm-x').onclick = async () => { if (!shots.length || await gqConfirm('丟掉這 ' + shots.length + ' 張？', { okText: '丟掉' })) stop(); };
+      ov.querySelector('.cm-ok').onclick = async () => {
+        await Promise.all(jobs); stop();
+        if (!shots.length) return;
+        gqShotFlow(shots.map(url => ({ url, strokes: [], text: '', busy: false })));   // 拍完直接手寫圖號
       };
     }
+    // 案件匣畫面：勾選 → 排進今天／補寫／刪除
+    async function gqInbox() {
+      const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;inset:0;z-index:5400;background:#0b0f19;display:flex;flex-direction:column';
+      document.body.appendChild(ov);
+      const sel = new Set();
+      const close = () => { ov.remove(); gqInboxBadge(); };
+      function render() {
+        const a = gqInboxGet();
+        ov.innerHTML = '<div style="display:flex;gap:8px;align-items:center;padding:10px;border-bottom:1px solid #334155">' +
+            '<button data-k="x" style="height:44px;width:44px;border-radius:10px;border:1px solid #475569;background:transparent;color:#fff;font:800 18px sans-serif">✕</button>' +
+            '<div style="flex:1;color:#38bdf8;font:800 17px sans-serif">📥 案件匣 ' + a.length + ' 件</div>' +
+            '<button data-k="cam" style="height:44px;padding:0 14px;border-radius:10px;border:none;background:#2563eb;color:#fff;font:800 15px sans-serif">📷 連拍</button>' +
+            '<button data-k="pick" style="height:44px;padding:0 12px;border-radius:10px;border:none;background:#334155;color:#fff;font:800 15px sans-serif">🖼 相簿</button></div>' +
+          '<div style="flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px">' +
+            (a.length ? a.map(x => { const p = gqParseHand(x.text); const on = sel.has(x.id);
+              return '<div data-id="' + x.id + '" style="display:flex;gap:10px;align-items:center;padding:6px;border-radius:12px;border:2px solid ' + (on ? '#22c55e' : '#1e293b') + ';background:' + (on ? 'rgba(34,197,94,.12)' : '#0f172a') + '">' +
+                '<div style="width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:' + (on ? '#22c55e' : '#1e293b') + ';color:#fff;font:900 18px sans-serif">' + (on ? '✓' : '') + '</div>' +
+                '<img data-v="' + x.id + '" src="' + (x.th || '') + '" style="width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none;background:#fff">' +
+                '<div style="flex:1;min-width:0"><div style="color:' + (x.text ? '#facc15' : '#64748b') + ';font:800 16px sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.text || '（還沒寫圖號）') + '</div>' +
+                '<div style="color:#94a3b8;font-size:12px">' + esc([p.code ? '圖號 ' + p.code : (p.addr ? '地址 ' + p.addr : ''), p.time, '拍於 ' + new Date(x.t).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })].filter(Boolean).join('・')) + '</div></div></div>'; }).join('')
+              : '<div style="color:#64748b;text-align:center;margin-top:40px;font:700 15px sans-serif;line-height:1.8">匣裡沒有案件<br>按「📷 連拍」把拿到的案件一張張拍進來<br>拍完手寫圖號，之後再勾選排進當天</div>') +
+          '</div>' +
+          '<div style="display:flex;gap:6px;padding:8px;border-top:1px solid #334155">' +
+            '<button data-k="all" style="height:48px;padding:0 12px;border-radius:12px;border:none;background:#334155;color:#fff;font:800 15px sans-serif">' + (sel.size && sel.size === a.length ? '全不選' : '全選') + '</button>' +
+            '<button data-k="del" style="height:48px;padding:0 12px;border-radius:12px;border:none;background:#7f1d1d;color:#fff;font:800 15px sans-serif"' + (sel.size ? '' : ' disabled') + '>🗑</button>' +
+            '<button data-k="write" style="height:48px;padding:0 12px;border-radius:12px;border:none;background:#475569;color:#fff;font:800 15px sans-serif"' + (sel.size ? '' : ' disabled') + '>✍ 補寫</button>' +
+            '<button data-k="today" style="flex:1;height:48px;border-radius:12px;border:none;background:' + (sel.size ? '#16a34a' : '#1e293b') + ';color:#fff;font:800 16px sans-serif"' + (sel.size ? '' : ' disabled') + '>➕ 排進今天' + (sel.size ? ' (' + sel.size + ')' : '') + '</button></div>';
+        ov.querySelector('[data-k="x"]').onclick = close;
+        ov.querySelector('[data-k="cam"]').onclick = () => { close(); gqCamera(); };
+        ov.querySelector('[data-k="pick"]').onclick = () => { close(); gqPickFiles(); };
+        ov.querySelectorAll('[data-id]').forEach(r => r.onclick = (e) => {
+          const id = r.dataset.id;
+          if (e.target.dataset.v) { const x = gqInboxGet().find(y => y.id === id); if (x) gqPhotoView([x.pid], 0, [x.text || '（還沒寫圖號）']); return; }   // 點縮圖看大圖
+          sel.has(id) ? sel.delete(id) : sel.add(id); render();
+        });
+        ov.querySelector('[data-k="all"]').onclick = () => { if (sel.size === a.length) sel.clear(); else a.forEach(x => sel.add(x.id)); render(); };
+        const picked = async () => { const out = []; for (const x of gqInboxGet().filter(y => sel.has(y.id))) { const url = await tdPhoto(x.pid).catch(() => null) || await tdGet('photos', x.pid).catch(() => null); if (url) out.push({ url, pid: x.pid, inboxId: x.id, text: x.text, strokes: [], busy: false, edited: !!x.text }); } return out; };
+        ov.querySelector('[data-k="del"]').onclick = async () => { if (!sel.size || !(await gqConfirm('刪掉 ' + sel.size + ' 件？（照片一起刪）', { okText: '刪除' }))) return; const gone = gqInboxGet().filter(x => sel.has(x.id)); gqInboxSet(gqInboxGet().filter(x => !sel.has(x.id))); gone.forEach(x => { try { tdDel('photos', x.pid).catch(() => {}); } catch (e) {} }); sel.clear(); render(); };
+        ov.querySelector('[data-k="write"]').onclick = async () => { if (!sel.size) return; const its = await picked(); close(); its.inboxWrite = true; gqShotFlow(its); };
+        ov.querySelector('[data-k="today"]').onclick = async () => {
+          if (!sel.size) return; const its = await picked(); close();
+          const blank = its.filter(x => !x.text.trim());
+          if (blank.length) { gqShotFlow(its); return; }            // 有還沒寫圖號的 → 先補寫，確認後排進今天
+          gqShotSummary(its);
+        };
+      }
+      render();
+    }
+    function gqPickFiles() { const inp = document.getElementById('gq-pick'); inp.value = ''; inp.click(); }
     window.gqPhotoViewUrl = (u) => {                                    // 確認畫面裡點縮圖：先暫存再用同一個檢視器
       const pid = 'tmp_view'; tdPut('photos', pid, u).then(() => gqPhotoView([pid], 0)).catch(() => {});
     };
@@ -3625,8 +3750,10 @@
       const b = document.getElementById('btn-ocr'); if (!b) return;
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.style.display = 'none';
       document.body.appendChild(inp);
-      b.onclick = () => { inp.value = ''; inp.click(); };   // 手機會跳「相機 / 相簿」選擇；相簿可一次選多張
+      inp.id = 'gq-pick';
+      b.onclick = () => gqInbox();                          // v229：拍照按鈕 → 案件匣（裡面有 App 內連拍、相簿）
       inp.onchange = () => gqOcrFiles(inp.files);
+      gqInboxBadge();
     })();
 
     async function processAndSaveTaskInput(rawInput, targetIndex = null, activePrefix = 'G') {
