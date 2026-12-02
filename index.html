@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v231</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v232</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -2787,6 +2787,84 @@
 
     // v171 街景小人：從 ⋯ 裡把 🧍 拖到地圖上放開 → 看那一點的街景（按「地圖」回來）
     let svAt = null;
+    // ==================================================================
+    //  v232：街景小人造型 — 工程人員（安全帽／背心顏色）或三花貓，都可以調胖瘦
+    //   保留 pg-legL/R、pg-armL/R 四個部位，拖曳時的甩動物理照樣能用；設定存 tpc_peg
+    // ==================================================================
+    const PEG_DEF = { skin: 'worker', fat: 1, helmet: '#facc15', vest: '#f97316' };
+    const gqPegCfg = () => { try { return Object.assign({}, PEG_DEF, JSON.parse(localStorage.getItem('tpc_peg') || '{}')); } catch (e) { return Object.assign({}, PEG_DEF); } };
+    function gqPegSvg(w, h, cfg) {
+      cfg = cfg || gqPegCfg(); const f = Math.max(0, Math.min(4, +cfg.fat || 0));
+      const open = `<svg viewBox="-2 2 44 60" width="${w}" height="${h}" style="pointer-events:none;overflow:visible">`;
+      if (cfg.skin === 'cat') {
+        const bw = 9 + f * 2.3, bh = 11.5 + f * 0.9, hr = 7.6 + f * 0.7, by = 34, hy = 15.5 - f * 0.2, lg = 4 + f * 0.6;   // 身體半寬、半高、頭半徑
+        const legX = [20 - bw * 0.55, 20 + bw * 0.55], armX = [20 - bw * 0.62, 20 + bw * 0.62];
+        const id = 'cc' + Math.random().toString(36).slice(2, 7);
+        return open + `<defs><clipPath id="${id}b"><ellipse cx="20" cy="${by}" rx="${bw}" ry="${bh}"/></clipPath><clipPath id="${id}h"><circle cx="20" cy="${hy}" r="${hr}"/></clipPath></defs>` +
+          `<path d="M${20 + bw * 0.7} ${by + bh * 0.55} Q${32 + f} ${by + 12} ${36 + f} ${by - 2} Q${38 + f} ${by - 10} ${34 + f} ${by - 12}" stroke="#1f2937" stroke-width="${3.6 + f * 0.3}" fill="none" stroke-linecap="round"/>` +
+          `<path d="M${33.5 + f} ${by - 6} Q${37 + f} ${by - 9} ${34 + f} ${by - 12}" stroke="#ea7c2a" stroke-width="${3.6 + f * 0.3}" fill="none" stroke-linecap="round"/>` +
+          `<g class="pg-legL" style="transform-origin:50% 0"><rect x="${legX[0] - lg / 2}" y="${by + bh - 5}" width="${lg}" height="${10}" rx="${lg / 2}" fill="#fff" stroke="#d6d3d1" stroke-width=".5"/><ellipse cx="${legX[0]}" cy="${by + bh + 4.5}" rx="${lg / 2 + .8}" ry="1.8" fill="#fde2e4"/></g>` +
+          `<g class="pg-legR" style="transform-origin:50% 0"><rect x="${legX[1] - lg / 2}" y="${by + bh - 5}" width="${lg}" height="${10}" rx="${lg / 2}" fill="#fff" stroke="#d6d3d1" stroke-width=".5"/><ellipse cx="${legX[1]}" cy="${by + bh + 4.5}" rx="${lg / 2 + .8}" ry="1.8" fill="#fde2e4"/></g>` +
+          `<ellipse cx="20" cy="${by}" rx="${bw}" ry="${bh}" fill="#fff" stroke="#d6d3d1" stroke-width=".6"/>` +
+          `<g clip-path="url(#${id}b)"><ellipse cx="${20 - bw * 0.75}" cy="${by - 3}" rx="${bw * 0.7}" ry="${bh * 0.55}" fill="#ea7c2a"/><ellipse cx="${20 + bw * 0.8}" cy="${by + 3}" rx="${bw * 0.6}" ry="${bh * 0.5}" fill="#1f2937"/><ellipse cx="${20 - bw * 0.2}" cy="${by + bh * 0.85}" rx="${bw * 0.35}" ry="${bh * 0.25}" fill="#1f2937"/></g>` +
+          `<g class="pg-armL" style="transform-origin:50% 0"><rect x="${armX[0] - lg / 2}" y="${by - bh * 0.55}" width="${lg}" height="${9 + f * 0.4}" rx="${lg / 2}" fill="#fff" stroke="#d6d3d1" stroke-width=".5"/></g>` +
+          `<g class="pg-armR" style="transform-origin:50% 0"><rect x="${armX[1] - lg / 2}" y="${by - bh * 0.55}" width="${lg}" height="${9 + f * 0.4}" rx="${lg / 2}" fill="#ea7c2a" stroke="#c2410c" stroke-width=".5"/></g>` +
+          `<path d="M${20 - hr * 0.95} ${hy - hr * 0.35} L${20 - hr * 0.75} ${hy - hr * 1.45} L${20 - hr * 0.2} ${hy - hr * 0.85}Z" fill="#ea7c2a"/><path d="M${20 - hr * 0.8} ${hy - hr * 0.55} L${20 - hr * 0.7} ${hy - hr * 1.15} L${20 - hr * 0.4} ${hy - hr * 0.8}Z" fill="#fbcfe8"/>` +
+          `<path d="M${20 + hr * 0.95} ${hy - hr * 0.35} L${20 + hr * 0.75} ${hy - hr * 1.45} L${20 + hr * 0.2} ${hy - hr * 0.85}Z" fill="#1f2937"/>` +
+          `<circle cx="20" cy="${hy}" r="${hr}" fill="#fff" stroke="#d6d3d1" stroke-width=".6"/>` +
+          `<g clip-path="url(#${id}h)"><ellipse cx="${20 - hr * 0.75}" cy="${hy - hr * 0.7}" rx="${hr * 0.75}" ry="${hr * 0.6}" fill="#ea7c2a"/><ellipse cx="${20 + hr * 0.8}" cy="${hy - hr * 0.6}" rx="${hr * 0.65}" ry="${hr * 0.55}" fill="#1f2937"/></g>` +
+          (f >= 2 ? `<ellipse cx="${20 - hr * 0.62}" cy="${hy + hr * 0.38}" rx="${hr * 0.22}" ry="${hr * 0.14}" fill="#fda4af" opacity=".7"/><ellipse cx="${20 + hr * 0.62}" cy="${hy + hr * 0.38}" rx="${hr * 0.22}" ry="${hr * 0.14}" fill="#fda4af" opacity=".7"/>` : '') +
+          `<ellipse class="pg-eye" cx="${20 - hr * 0.36}" cy="${hy + hr * 0.02}" rx="1.1" ry="1.4" fill="#1f2937"/><ellipse class="pg-eye" cx="${20 + hr * 0.36}" cy="${hy + hr * 0.02}" rx="1.1" ry="1.4" fill="#1f2937"/>` +
+          `<path d="M19 ${hy + hr * 0.3} L21 ${hy + hr * 0.3} L20 ${hy + hr * 0.42}Z" fill="#f472b6"/>` +
+          `<path class="pg-mouth" d="M18.4 ${hy + hr * 0.5} Q19.2 ${hy + hr * 0.62} 20 ${hy + hr * 0.45} Q20.8 ${hy + hr * 0.62} 21.6 ${hy + hr * 0.5}" stroke="#7c2d12" stroke-width=".6" fill="none" stroke-linecap="round"/>` +
+          `<g stroke="#9ca3af" stroke-width=".4"><path d="M${20 - hr * 0.45} ${hy + hr * 0.4} L${20 - hr * 1.2} ${hy + hr * 0.25}"/><path d="M${20 - hr * 0.45} ${hy + hr * 0.5} L${20 - hr * 1.2} ${hy + hr * 0.6}"/><path d="M${20 + hr * 0.45} ${hy + hr * 0.4} L${20 + hr * 1.2} ${hy + hr * 0.25}"/><path d="M${20 + hr * 0.45} ${hy + hr * 0.5} L${20 + hr * 1.2} ${hy + hr * 0.6}"/></g></svg>`;
+      }
+      // 工程人員：f 越大身體越寬、頭越圓
+      const bw = 18 + f * 3, bx = 20 - bw / 2, hr = 6.5 + f * 0.45, ax = bx - 3.5 + 0.0, lgw = 5.5 + f * 0.5, lgg = 1.5 + f * 0.6;
+      const H = cfg.helmet || '#facc15', V = cfg.vest || '#f97316';
+      return open +
+        `<g class="pg-legL"><rect x="${20 - lgg / 2 - lgw}" y="40" width="${lgw}" height="17" rx="2.5" fill="#1e3a8a"/><rect x="${20 - lgg / 2 - lgw - 1.5}" y="55" width="${lgw + 2.5}" height="5" rx="2" fill="#3f2a14"/></g>` +
+        `<g class="pg-legR"><rect x="${20 + lgg / 2}" y="40" width="${lgw}" height="17" rx="2.5" fill="#1e3a8a"/><rect x="${20 + lgg / 2 - 1}" y="55" width="${lgw + 2.5}" height="5" rx="2" fill="#3f2a14"/></g>` +
+        `<g class="pg-armL"><g transform="rotate(-28 ${bx - 2} 24)"><rect x="${bx - 5}" y="10" width="5" height="16" rx="2.5" fill="#1e40af"/><circle cx="${bx - 2.5}" cy="10" r="2.6" fill="#f2c9a0"/></g></g>` +
+        `<g class="pg-armR"><g transform="rotate(28 ${bx + bw + 2} 24)"><rect x="${bx + bw}" y="10" width="5" height="16" rx="2.5" fill="#1e40af"/><circle cx="${bx + bw + 2.5}" cy="10" r="2.6" fill="#f2c9a0"/></g></g>` +
+        `<rect x="${bx}" y="21" width="${bw}" height="21" rx="${4 + f}" fill="#1e40af"/><path d="M${bx} 24Q${bx} 21 ${bx + 3} 21L${bx + bw - 3} 21Q${bx + bw} 21 ${bx + bw} 24L${bx + bw} 39L${bx} 39Z" fill="${V}"/>` +
+        `<rect x="${bx}" y="29" width="${bw}" height="2.2" fill="#e5e7eb"/><rect x="${bx}" y="34" width="${bw}" height="2.2" fill="#e5e7eb"/><rect x="19" y="21" width="2" height="18" fill="#1e40af"/>` +
+        `<rect x="${bx}" y="38.5" width="${bw}" height="3" fill="#78350f"/><rect x="${bx + bw - 5.5}" y="38" width="4" height="5" rx="1" fill="#9ca3af"/>` +
+        `<circle cx="20" cy="14" r="${hr}" fill="#f2c9a0"/>` + (f >= 2 ? `<circle cx="${20 - hr * 0.6}" cy="16" r="1.3" fill="#fca5a5" opacity=".7"/><circle cx="${20 + hr * 0.6}" cy="16" r="1.3" fill="#fca5a5" opacity=".7"/>` : '') +
+        `<circle class="pg-eye" cx="17.8" cy="14.3" r="0.9" fill="#1f2937"/><circle class="pg-eye" cx="22.2" cy="14.3" r="0.9" fill="#1f2937"/><path class="pg-mouth" d="M17.8 17Q20 18.6 22.2 17" stroke="#7c2d12" stroke-width="0.9" fill="none" stroke-linecap="round"/>` +
+        `<path d="M${20 - hr - 0.9} 12Q${20 - hr - 0.7} 4.2 20 4Q${20 + hr + 0.7} 4.2 ${20 + hr + 0.9} 12Z" fill="${H}"/><rect x="${20 - hr - 2}" y="11" width="${hr * 2 + 4}" height="2.4" rx="1.2" fill="${H}" style="filter:brightness(.88)"/><rect x="19" y="4.4" width="2" height="7" rx="1" fill="#fff" opacity=".45"/></svg>`;
+    }
+    function gqPegApply() { const b = document.getElementById('pegBtn'); if (b) b.innerHTML = gqPegSvg(30, 40); if (typeof svWorker !== 'undefined' && svWorker) { try { const ll = svWorker.getLatLng(); map.removeLayer(svWorker); svWorker = null; svWorkerShow(ll.lat, ll.lng); } catch (e) {} } }
+    function gqPegPicker() {
+      const cfg = gqPegCfg();
+      const ov = document.createElement('div'); ov.className = 'gq-overlay';
+      const sw = (k, list) => list.map(c => `<button data-${k}="${c}" style="width:34px;height:34px;border-radius:17px;border:3px solid ${cfg[k] === c ? '#fff' : 'transparent'};background:${c}"></button>`).join('');
+      const fatName = ['瘦', '普通', '圓潤', '胖', '超胖'];
+      const draw = () => {
+        ov.innerHTML = `<div class="gq-sheet" style="max-width:420px;align-items:center">
+          <div style="font-weight:800;font-size:17px;color:#38bdf8;align-self:stretch">街景小人造型</div>
+          <div class="peg-pv" style="height:150px;display:flex;align-items:center;justify-content:center">${gqPegSvg(90, 135, cfg)}</div>
+          <div style="display:flex;gap:8px;align-self:stretch">
+            <button data-skin="worker" class="gq-btn${cfg.skin === 'worker' ? ' primary' : ''}" style="flex:1">👷 工程人員</button>
+            <button data-skin="cat" class="gq-btn${cfg.skin === 'cat' ? ' primary' : ''}" style="flex:1">🐱 三花貓</button></div>
+          <div style="align-self:stretch;color:#cbd5e1;font:700 14px sans-serif">胖瘦：<b style="color:#facc15">${fatName[cfg.fat]}</b>
+            <input type="range" min="0" max="4" step="1" value="${cfg.fat}" data-fat style="width:100%;margin-top:6px"></div>
+          ${cfg.skin === 'worker' ? `<div style="align-self:stretch;color:#cbd5e1;font:700 14px sans-serif">安全帽<div style="display:flex;gap:8px;margin-top:6px">${sw('helmet', ['#facc15', '#f8fafc', '#ef4444', '#3b82f6', '#22c55e'])}</div></div>
+          <div style="align-self:stretch;color:#cbd5e1;font:700 14px sans-serif">反光背心<div style="display:flex;gap:8px;margin-top:6px">${sw('vest', ['#f97316', '#a3e635', '#facc15', '#ec4899'])}</div></div>` : ''}
+          <div style="color:#94a3b8;font-size:12px;align-self:stretch">按住小人拖到地圖上放開＝看那裡的街景</div>
+          <div style="display:flex;gap:8px;align-self:stretch;justify-content:flex-end"><button class="gq-btn" data-k="x">取消</button><button class="gq-btn ok" data-k="ok">✔ 套用</button></div></div>`;
+        ov.querySelectorAll('[data-skin]').forEach(b => b.onclick = () => { cfg.skin = b.dataset.skin; draw(); });
+        ov.querySelectorAll('[data-helmet]').forEach(b => b.onclick = () => { cfg.helmet = b.dataset.helmet; draw(); });
+        ov.querySelectorAll('[data-vest]').forEach(b => b.onclick = () => { cfg.vest = b.dataset.vest; draw(); });
+        const fe = ov.querySelector('[data-fat]');
+        fe.oninput = () => { cfg.fat = +fe.value; ov.querySelector('.peg-pv').innerHTML = gqPegSvg(90, 135, cfg); fe.previousElementSibling.textContent = fatName[cfg.fat]; };   // 拖拉時只換預覽
+        fe.onchange = () => draw();
+        ov.querySelector('[data-k="x"]').onclick = () => ov.remove();
+        ov.querySelector('[data-k="ok"]').onclick = () => { localStorage.setItem('tpc_peg', JSON.stringify(cfg)); ov.remove(); gqPegApply(); };
+      };
+      document.body.appendChild(ov); draw();
+    }
+    setTimeout(gqPegApply, 0);
     window.openSvAt = (lat, lng) => { map.closePopup(); svAt = { lat, lng }; switchViewMode('sv'); };
     (function () {
       const btn = document.getElementById('pegBtn'); if (!btn) return;
@@ -2820,7 +2898,7 @@
         if (!moved && Math.hypot(x - sx, y - sy) > 8) {
           moved = true;
           sh = document.createElement('div'); sh.id = 'peg-shadow'; document.body.appendChild(sh);
-          g = document.createElement('div'); g.id = 'peg-ghost'; g.innerHTML = SVG; document.body.appendChild(g);
+          g = document.createElement('div'); g.id = 'peg-ghost'; g.innerHTML = gqPegSvg(66, 99); document.body.appendChild(g);
           parts = { legL: g.querySelector('.pg-legL'), legR: g.querySelector('.pg-legR'), armL: g.querySelector('.pg-armL'), armR: g.querySelector('.pg-armR') };
           om = (x - sx) > 0 ? 6 : -6;                                 // 剛被抓起來先晃一下
           t0 = performance.now(); place(); raf = requestAnimationFrame(loop);
@@ -2829,7 +2907,7 @@
       });
       const end = (e, cancel) => {
         cancelAnimationFrame(raf);
-        if (!moved) { if (!cancel) tipMsg('按住工程人員拖到地圖上放開'); return; }
+        if (!moved) { if (!cancel) gqPegPicker(); return; }          // v232：點一下＝換造型（拖曳才是放街景）
         moved = false; const gg = g, ss = sh; g = null; sh = null;
         const px = e.clientX, py = e.clientY - FOOT;
         const r = map.getContainer().getBoundingClientRect(), mx = px - r.left, my = py - r.top;
