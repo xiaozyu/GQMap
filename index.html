@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v223</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v224</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3417,14 +3417,16 @@
     }
     // v223：先用筆跡向量直接辨識（Google 手寫輸入法服務，約 0.3 秒），失敗才把筆跡畫成圖片送 Apps Script
     async function gqInkRecog(strokes, W, H) {
-      const ink = strokes.map(st => [st.map(p => Math.round(p[0])), st.map(p => Math.round(p[1])), st.map(p => Math.round(p[2] || 0))]);
-      const req = (lang) => ({ writing_guide: { writing_area_width: Math.round(W), writing_area_height: Math.round(H) }, ink, language: lang });
+      // v224：照片打橫時字可能是側著寫的 → 同時送 0°／90°／270° 三種方向，挑出能解析成圖號的那個
+      const rot = (deg) => strokes.map(st => { const P = st.map(p => deg === 90 ? [H - p[1], p[0]] : deg === 270 ? [p[1], W - p[0]] : [p[0], p[1]]); return [P.map(q => Math.round(q[0])), P.map(q => Math.round(q[1])), st.map(p => Math.round(p[2] || 0))]; });
+      const req = (lang, deg = 0) => ({ writing_guide: { writing_area_width: Math.round(deg ? H : W), writing_area_height: Math.round(deg ? W : H) }, ink: rot(deg), language: lang });
       const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 4000);
       try {
-        const r = await fetch('https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ options: 'enable_pre_space', requests: [req('en'), req('zh_TW')] }), signal: ctl.signal });
+        const r = await fetch('https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ options: 'enable_pre_space', requests: [req('en'), req('zh_TW'), req('en', 90), req('en', 270)] }), signal: ctl.signal });
         const j = await r.json(); if (j[0] !== 'SUCCESS') return null;
-        const en = (j[1][0] && j[1][0][1]) || [], zh = (j[1][1] && j[1][1][1]) || [];
-        for (const c of en.slice(0, 6)) { const p = gqParseHand(c); if (p.code) return p.line; }   // 英數候選裡有像圖號的就用
+        const cands = (k) => (j[1][k] && j[1][k][1]) || [];
+        const en = cands(0), zh = cands(1);
+        for (const c of [...en.slice(0, 6), ...cands(2).slice(0, 4), ...cands(3).slice(0, 4)]) { const p = gqParseHand(c); if (p.code) return p.line; }   // 任一方向的英數候選像圖號就用
         for (const c of zh.slice(0, 4)) { const p = gqParseHand(c); if (p.code || /[路街巷號段]/.test(c)) return p.line || c; }
         return (zh[0] || en[0] || '').trim() || null;
       } catch (e) { return null; } finally { clearTimeout(tm); }
@@ -3460,7 +3462,9 @@
             '<input class="sf-tx" placeholder="直接在照片上寫，或打字" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#facc15;font:800 18px sans-serif;padding:8px;user-select:text"></div>' +
           '<div style="display:flex;gap:6px">' +
             '<button class="sf-x" style="' + btn + ';background:transparent;border:1px solid #475569">✕</button>' +
-            '<button class="sf-clr" style="' + btn + ';background:#475569;flex:1">擦掉</button>' +
+            '<button class="sf-undo" style="' + btn + ';background:#475569;flex:1;font-size:20px">↶</button>' +
+            '<button class="sf-er" style="' + btn + ';background:#475569;flex:1">🧽</button>' +
+            '<button class="sf-clr" style="' + btn + ';background:#475569;flex:1">全清</button>' +
             '<button class="sf-prev" style="' + btn + ';background:#334155;flex:1">◀</button>' +
             '<button class="sf-next" style="' + btn + ';background:#2563eb;flex:2">下一張 ▶</button>' +
           '</div>' +
@@ -3499,6 +3503,10 @@
       ov.querySelector('.sf-prev').onclick = () => { if (cur) go(-1); };
       ov.querySelector('.sf-next').onclick = () => { if (cur < items.length - 1) go(1); else finish(); };
       ov.querySelector('.sf-clr').onclick = () => { const it = items[cur]; it.strokes = []; it.text = ''; it.edited = false; it.sig = ''; tx.value = ''; drawInk(); };
+      ov.querySelector('.sf-undo').onclick = () => { const it = items[cur]; if (!it.strokes.length) return; it.strokes.pop(); drawInk(); if (it.strokes.length) scheduleRecog(); else { it.text = ''; tx.value = ''; } };
+      let erasing = false; const erBtn = ov.querySelector('.sf-er');
+      erBtn.onclick = () => { erasing = !erasing; erBtn.style.background = erasing ? '#ca8a04' : '#475569'; hint.textContent = erasing ? '🧽 擦子：劃過要擦的筆畫' : ''; if (!erasing) setMode(); };
+      const eraseAt = (x, y) => { const it = items[cur], n = it.strokes.length; it.strokes = it.strokes.filter(st => !st.some(p => Math.hypot(p[0] - x, p[1] - y) < 22)); if (it.strokes.length !== n) { drawInk(); it.dirtyErase = true; } };
       ov.querySelector('.sf-x').onclick = async () => { if (await gqConfirm('放棄這 ' + items.length + ' 張照片？', { okText: '放棄' })) ov.remove(); };
       ov.querySelector('.sf-rl').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, -90); showImg(); };
       ov.querySelector('.sf-rr').onclick = async () => { items[cur].url = await gqRotUrl(items[cur].url, 90); showImg(); };
@@ -3517,10 +3525,11 @@
         const writes = e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && fingerWrite);
         if (e.pointerType === 'touch') P.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (P.size >= 2) {                                      // 第二根手指進來 → 取消正在寫的那一筆，改縮放
-          if (stroke && stroke.touch) { items[cur].strokes.pop(); stroke = null; drawInk(); }
+          if (stroke && stroke.touch && !stroke.erase) { items[cur].strokes.pop(); stroke = null; drawInk(); } else if (stroke && stroke.erase) stroke = null;
           const [a, b] = [...P.values()], r = ph.getBoundingClientRect();
           pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, ox, oy }; pan = null; return;
         }
+        if (erasing && (writes || e.pointerType === 'touch')) { const [x, y] = pos(e); stroke = { id: e.pointerId, erase: true }; eraseAt(x, y); return; }
         if (writes) {
           if (!t0) t0 = Date.now(); const [x, y] = pos(e);
           stroke = { id: e.pointerId, touch: e.pointerType === 'touch', pts: [[x, y, Date.now() - t0]] }; items[cur].strokes.push(stroke.pts); clearTimeout(rt); drawInk();
@@ -3533,12 +3542,13 @@
           sc = pinch.s; ox = pinch.ox + (cx - pinch.cx); oy = pinch.oy + (cy - pinch.cy);
           zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, cx, cy); apply(); return;
         }
+        if (stroke && stroke.erase && stroke.id === e.pointerId) { const [x, y] = pos(e); eraseAt(x, y); return; }
         if (stroke && stroke.id === e.pointerId) { (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach(ev => { const [x, y] = pos(ev); stroke.pts.push([x, y, Date.now() - t0]); }); drawInk(); return; }
         if (pan && pan.id === e.pointerId) { ox = pan.ox + e.clientX - pan.x; oy = pan.oy + e.clientY - pan.y; apply(); }
       });
       const up = (e) => {
         P.delete(e.pointerId);
-        if (stroke && stroke.id === e.pointerId) { stroke = null; scheduleRecog(); }
+        if (stroke && stroke.id === e.pointerId) { const er = stroke.erase; stroke = null; const it = items[cur]; if (!er || it.dirtyErase) { it.dirtyErase = false; if (it.strokes.length) scheduleRecog(); else { it.text = ''; tx.value = ''; } } }
         if (P.size < 2 && pinch) { pinch = null; clamp(); apply(); }
         if (pan && pan.id === e.pointerId) { pan = null; clamp(); apply(); }
       };
