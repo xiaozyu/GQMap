@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v225</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v226</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3893,7 +3893,7 @@
           </div>
           <div class="row-actions">
             ${isAddr ? `<button class="btn-pick-row" onclick="startPickLocation(${idx}, event)" title="在地圖上點選位置">📌</button>` : ''}
-            ${(t.photos || []).length ? `<button class="btn-edit-row" onclick="event.stopPropagation();gqPhotoView(tasks[${idx}].photos,0)" title="看設計工單照片" style="width:auto;padding:0 6px">🖼${t.photos.length > 1 ? t.photos.length : ''}</button>` : ''}
+            ${(t.photos || []).length ? `<button class="btn-edit-row" onclick="event.stopPropagation();gqTaskPhotoView(${idx})" title="看設計工單照片" style="width:auto;padding:0 6px">🖼${t.photos.length > 1 ? t.photos.length : ''}</button>` : ''}
             <button class="btn-edit-row" onclick="editTaskLineInline(${idx}, event)" title="快速編輯工單">✏️</button>
             <button onclick="deleteTask(${idx})" title="刪除此筆工單">✕</button>
           </div>
@@ -6345,17 +6345,28 @@
     }
     // v187 照片檢視器：兩指縮放看細節、雙擊放大／還原、放大後單指拖動；沒放大時左右滑換下一張；返回鍵或 ✕ 關閉
     window.todoPhotoBig = (id, start) => { const t = TD.list.get(id); if (t && (t.photos || []).length) gqPhotoView(t.photos, start); };
-    window.gqPhotoView = async (ids0, start) => {                     // v214：工單照片（設計工單）也用這個檢視器
+    // v226：從工單列開照片 → 把今天所有有照片的工單串起來，左右滑直接換上一件／下一件，照片上標出是哪一件
+    window.gqTaskPhotoView = (idx) => {
+      const ids = [], labels = []; let start = 0;
+      tasks.forEach((t, k) => (t.photos || []).forEach((pid, j) => {
+        if (k === idx && j === 0) start = ids.length;
+        ids.push(pid);
+        const name = t.code === '📍地址導航' ? cleanAndFixAddress(t.note || '') : t.code + ' ' + cleanAndFixAddress(t.note || '');
+        labels.push('#' + (k + 1) + (t.time ? ' ' + t.time : '') + ' ' + name + ((t.photos.length > 1) ? '（' + (j + 1) + '/' + t.photos.length + '）' : ''));
+      }));
+      if (ids.length) gqPhotoView(ids, start, labels);
+    };
+    window.gqPhotoView = async (ids0, start, labels) => {             // v214：工單照片（設計工單）也用這個檢視器
       const ids = (ids0 || []).slice(); if (!ids.length) return;
       const urls = new Array(ids.length).fill(null);
       const ov = document.createElement('div');
       ov.style.cssText = 'position:fixed;inset:0;z-index:100001;background:#000;touch-action:none;user-select:none;overflow:hidden';
       ov.innerHTML = `<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;max-width:none">
-        <div class="pv-n" style="position:absolute;left:50%;top:14px;transform:translateX(-50%);padding:4px 12px;border-radius:12px;background:rgba(0,0,0,.55);color:#fff;font:700 14px sans-serif"></div>
+        <div class="pv-n" style="position:absolute;left:12px;right:64px;top:12px;display:flex;justify-content:center;pointer-events:none"><span style="padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font:800 15px sans-serif;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></div>
         <button class="pv-x" style="position:absolute;right:12px;top:10px;width:44px;height:44px;border-radius:22px;border:none;background:rgba(255,255,255,.18);color:#fff;font:700 22px/1 sans-serif">✕</button>
         <div class="pv-tip" style="position:absolute;left:50%;bottom:22px;transform:translateX(-50%);padding:5px 12px;border-radius:12px;background:rgba(0,0,0,.55);color:#cbd5e1;font:600 12px sans-serif;white-space:nowrap;transition:opacity .6s">兩指放大・雙擊放大／還原・左右滑換張</div>`;
       document.body.appendChild(ov);
-      const img = ov.querySelector('img'), num = ov.querySelector('.pv-n');
+      const img = ov.querySelector('img'), num = ov.querySelector('.pv-n span');
       let i = Math.max(0, Math.min(ids.length - 1, start || 0)), W = 0, H = 0, base = 1, s = 1, tx = 0, ty = 0, sw = 0;
       const vw = () => ov.clientWidth, vh = () => ov.clientHeight;
       const apply = (anim) => { img.style.transition = anim ? 'transform .22s ease-out' : 'none'; img.style.transform = `translate(${tx + sw}px,${ty}px) scale(${base * s})`; };
@@ -6368,7 +6379,7 @@
       };
       const zoomAt = (ns, cx, cy) => { ns = Math.max(1, Math.min(8, ns)); const k = ns / s; tx = cx - (cx - tx) * k; ty = cy - (cy - ty) * k; s = ns; };
       async function show(n, anim) {
-        i = n; num.textContent = ids.length > 1 ? `${i + 1} / ${ids.length}` : '';
+        i = n; num.textContent = labels && labels[i] ? labels[i] : (ids.length > 1 ? `${i + 1} / ${ids.length}` : ''); num.style.display = num.textContent ? '' : 'none';
         if (!urls[i]) urls[i] = await tdPhoto(ids[i]);
         if (!urls[i]) { num.textContent = '讀取失敗'; return; }
         img.src = urls[i]; await img.decode().catch(() => {});
