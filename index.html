@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v229</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v230</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -3663,15 +3663,42 @@
       const shots = [], jobs = []; let torch = false;
       const stop = () => { stream.getTracks().forEach(t => t.stop()); ov.remove(); };
       const ic = ('ImageCapture' in window) ? new ImageCapture(track) : null;
+      try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+      // v230：清晰度 = 縮到 480px 灰階後的拉普拉斯變異數（越大越清楚）；每按一次快門連抓幾張、挑最清楚的
+      const sharpOf = (src, w, h) => {
+        const k = 480 / Math.max(w, h), W = Math.max(8, Math.round(w * k)), H = Math.max(8, Math.round(h * k));
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.drawImage(src, 0, 0, W, H);
+        const d = g.getImageData(0, 0, W, H).data, y = new Float32Array(W * H);
+        for (let i = 0; i < W * H; i++) y[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+        let sum = 0, sq = 0, n = 0;
+        for (let r = 1; r < H - 1; r++) for (let q = 1; q < W - 1; q++) { const i = r * W + q, L = 4 * y[i] - y[i - 1] - y[i + 1] - y[i - W] - y[i + W]; sum += L; sq += L * L; n++; }
+        return sq / n - (sum / n) ** 2;
+      };
+      const grabFrame = async () => { const b = await createImageBitmap(v); return { b, s: sharpOf(b, b.width, b.height) }; };
+      // 點畫面 → 對焦那個位置
+      v.addEventListener('pointerdown', async (e) => {
+        const r = v.getBoundingClientRect(), ring = document.createElement('div');
+        ring.style.cssText = 'position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border:2px solid #facc15;border-radius:50%;pointer-events:none;left:' + (e.clientX - r.left) + 'px;top:' + (e.clientY - r.top) + 'px';
+        v.parentElement.appendChild(ring); setTimeout(() => ring.remove(), 700);
+        try { await track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }], focusMode: 'single-shot' }] }); setTimeout(() => track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 1500); } catch (er) {}
+      });
+      const sharpHist = [];
       ov.querySelector('.cm-torch').onclick = async () => { torch = !torch; try { await track.applyConstraints({ advanced: [{ torch }] }); } catch (e) { gqTip('這支手機不支援補光', 1500); } };
       ov.querySelector('.cm-shot').onclick = () => {
         const fl = ov.querySelector('.cm-fl'); fl.style.opacity = '.7'; setTimeout(() => fl.style.opacity = '0', 120);
         if (navigator.vibrate) navigator.vibrate(30);
         const job = (async () => {
-          let blob = null;
-          if (ic) { try { blob = await ic.takePhoto(); } catch (e) {} }
-          if (!blob) { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); }
+          // 連抓 4 張影格（每 120ms）＋ 相機原生拍照，挑最清楚的那張
+          const frames = [];
+          for (let k = 0; k < 4; k++) { try { frames.push(await grabFrame()); } catch (e) {} await new Promise(r => setTimeout(r, 120)); }
+          let blob = null, best = frames.sort((a, b) => b.s - a.s)[0];
+          if (ic) { try { const pb = await ic.takePhoto(); const bm = await createImageBitmap(pb); const ps = sharpOf(bm, bm.width, bm.height); bm.close(); if (!best || ps >= best.s * 0.8) blob = pb, best = { s: ps }; } catch (e) {} }
+          if (!blob && best && best.b) { const c = document.createElement('canvas'); c.width = best.b.width; c.height = best.b.height; c.getContext('2d').drawImage(best.b, 0, 0); blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.93)); }
+          frames.forEach(f => { try { f.b.close(); } catch (e) {} });
+          if (!blob) return;
           const url = await gqSheetShrink(blob); shots.push(url);
+          const sc0 = best ? best.s : 0, med = sharpHist.length ? [...sharpHist].sort((a, b) => a - b)[sharpHist.length >> 1] : 0; sharpHist.push(sc0);
+          if (med && sc0 < med * 0.45) gqTip('⚠ 第 ' + shots.length + ' 張可能糊了，再拍一張比較保險', 2200);
           ov.querySelector('.cm-n').textContent = shots.length + ' 張';
           const ok = ov.querySelector('.cm-ok'); ok.style.backgroundImage = 'linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url(' + url + ')';
         })();
@@ -4135,8 +4162,22 @@
       saveTasks();
       renderTasks(false);
       if (tasks.length > 0) selectTask(currentIndex, false, false);
-      showUndoToast(`已刪除 ${removed && removed.code !== '📍地址導航' ? removed.code : '工單'}`, () => restoreSnapshot(date, snap));
+      const back = gqTaskToInbox(removed);                          // v230：有照片的工單刪掉 → 照片退回案件匣，不會不見
+      showUndoToast(`已刪除 ${removed && removed.code !== '📍地址導航' ? removed.code : '工單'}${back.length ? '（照片退回案件匣）' : ''}`, () => { gqInboxUnback(back); restoreSnapshot(date, snap); });
     };
+    function gqTaskToInbox(t) {
+      if (!t || !(t.photos || []).length) return [];
+      const text = [t.code !== '📍地址導航' ? t.code : (t.note || ''), t.time || ''].filter(Boolean).join(' ');
+      const a = gqInboxGet(), ids = [];
+      t.photos.forEach(pid => { if (a.some(x => x.pid === pid)) return; const id = 'ib' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); ids.push(id); a.push({ id, pid, th: '', text, t: Date.now() }); });
+      gqInboxSet(a); gqInboxFillThumbs(); return ids;
+    }
+    function gqInboxUnback(ids) { if (ids && ids.length) gqInboxSet(gqInboxGet().filter(x => !ids.includes(x.id))); }
+    async function gqInboxFillThumbs() {                               // 退回來的沒有縮圖 → 背景補
+      const a = gqInboxGet(); let ch = false;
+      for (const x of a) if (!x.th) { try { const u = await tdPhoto(x.pid); if (u) { x.th = await gqThumb(u); ch = true; } } catch (e) {} }
+      if (ch) { const cur = gqInboxGet(); cur.forEach(y => { const z = a.find(q => q.id === y.id); if (z && z.th && !y.th) y.th = z.th; }); gqInboxSet(cur); }
+    }
 
     window.toggleTapSortMode = () => {
       if (tasks.length <= 1) return;
