@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v232</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v233</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -4755,6 +4755,13 @@
       if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
       el.style.display = 'block';
     }
+    document.addEventListener('pointerdown', (e) => { if (e.target && e.target.id === 'bd-xl') e.stopPropagation(); }, true);   // 點圖號不要畫出線
+    document.addEventListener('click', (e) => {
+      const xl = e.target && e.target.id === 'bd-xl' ? e.target : null; if (!xl) return;
+      e.stopPropagation(); const c = BD.centerCode || xl.textContent; if (!c) return;
+      try { silentCopy(c); } catch (er) { try { navigator.clipboard.writeText(c); } catch (e2) {} }
+      xl.textContent = '✓ 已複製 ' + c; setTimeout(() => { xl.textContent = BD.centerCode || c; }, 900);
+    }, true);
     function bdCrossUi() { const b = document.getElementById('board'); if (b) b.classList.toggle('xh', !!BD.cross); const xl = document.getElementById('bd-xl'); if (xl && BD.cross) xl.textContent = BD.centerCode || ''; }
     window.bdToggleCross = () => { BD.cross = !BD.cross; try { localStorage.setItem('tpc_bdcross', BD.cross ? '1' : '0'); } catch (e) {} bdCrossUi(); };
     function bdStatus() {
@@ -5193,7 +5200,7 @@
         #bd-done button { color: #fff; background: linear-gradient(180deg, #22c55e, #16a34a); border: 1px solid #86efac; border-radius: 999px; height: 46px; padding: 0 20px; font-size: 15px; font-weight: 800; cursor: pointer; box-shadow: var(--sh-1); }
         #bd-cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; display: none; pointer-events: none; z-index: 4; }
         #board.xh #bd-cross { display: block; }
-        #bd-xl { position: absolute; left: 12px; top: 12px; white-space: nowrap; font: 800 13px/1 var(--mono); color: #fde047; background: rgba(30,41,59,.92); padding: 5px 8px; border-radius: 7px; border: 1px solid rgba(255,255,255,.25); }
+        #bd-xl { position: absolute; left: 12px; top: 12px; white-space: nowrap; font: 800 13px/1 var(--mono); color: #fde047; background: rgba(30,41,59,.92); padding: 5px 8px; border-radius: 7px; border: 1px solid rgba(255,255,255,.25); pointer-events: auto; cursor: pointer; }   /* v233：畫圖模式十字旁的圖號也能點一下複製 */
         #bd-cross i { position: absolute; background: #ef4444; box-shadow: 0 0 0 1px rgba(255,255,255,.9); }
         #bd-cross i:nth-child(1) { left: -34px; top: -1px; width: 27px; height: 2px; } #bd-cross i:nth-child(2) { left: 7px; top: -1px; width: 27px; height: 2px; }
         #bd-cross i:nth-child(3) { left: -1px; top: -34px; width: 2px; height: 27px; } #bd-cross i:nth-child(4) { left: -1px; top: 7px; width: 2px; height: 27px; }
@@ -6851,13 +6858,7 @@
       document.getElementById('map-floating-controls').classList.toggle('bd-open', document.body.classList.contains('bd-on'));
       document.getElementById('moreBtn').classList.add('tracking-active');
     };
-    // 點了展開列裡任何一顆（包含畫圖時排進來的 1／⚡／🚗）→ 收起；🧍 拖完自己會收
-    document.getElementById('map-floating-controls').addEventListener('click', (e) => {
-      const b = e.target.closest('.float-btn'); if (!b || b.id === 'moreBtn' || b.id === 'pegBtn' || !moreIsOpen()) return;
-      if (!document.body.classList.contains('bd-on') && !b.closest('#more-tools')) return;   // 平常時，常駐的 1／⚡／🚗 不影響展開列
-      setTimeout(closeMoreTools, 0);
-    });
-    map.on('click', () => { if (moreIsOpen()) closeMoreTools(); });   // 點地圖空白處也收起
+    // v233：⋯ 工具列改成「點一下開、再點一下關」— 按裡面的工具、點地圖都不會自動收起
 
     map.on('click', (e) => {
       if (!isAddPinMode) return;
