@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v235</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v236</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -5858,6 +5858,10 @@
     const syGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
     const syPutLS = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
     SY.team = syGet('tpc_sy_team', ''); SY.by = syGet('tpc_sy_by', '');
+    // v236：🤝 臨時合作 — 到別班一起做：只同步「今天的工單」到對方班；自己班原本的工單、畫圖、月紀錄都不碰
+    //   結束合作時，今天合作的工單會併回自己班（A 班也留一份），照片也補傳到自己班
+    try { SY.guest = JSON.parse(syGet('tpc_sy_guest', 'null')); } catch (e) { SY.guest = null; }
+    if (SY.guest && SY.guest.team && SY.guest.home === SY.team) SY.team = SY.guest.team; else SY.guest = null;
     const syNewId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
     // v161：SY.sig 改存「內容指紋」（FNV-1a 雜湊＋長度），並存進本機 → 重開 App 不必重讀雲端全部筆跡也知道哪些已同步
     const syHash = (js) => { let h = 0x811c9dc5; for (let i = 0; i < js.length; i++) { h ^= js.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + '.' + js.length.toString(36); };
@@ -5930,7 +5934,7 @@
       return n;
     }
     async function syFlush() {                                       // 本機的變動 → 雲端（新增／修改的筆跡、被刪掉的筆跡），一次打包
-      clearTimeout(SY.timer); SY.timer = 0; if (!SY.on || !SY.fb || !SY.team) return;
+      clearTimeout(SY.timer); SY.timer = 0; if (!SY.on || !SY.fb || !SY.team || SY.guest) return;
       const { key, live, arr } = syBoardArr();
       const cur = new Map(); let touched = false;
       arr.forEach(sh => {
@@ -5963,6 +5967,7 @@
     function syUi() { const b = document.getElementById('bd-syncdot'); if (b) { b.style.display = SY.on ? '' : 'none'; const bad = /失敗|離線|錯誤/.test(SY.st), pn = SY.pend || 0; b.style.background = bad ? '#ef4444' : (pn ? '#f59e0b' : '#22c55e'); b.textContent = pn && !bad ? (pn > 99 ? '99+' : String(pn)) : ''; Object.assign(b.style, pn && !bad ? { width: 'auto', height: '14px', minWidth: '14px', padding: '0 3px', borderRadius: '7px', font: '700 9px/14px sans-serif', color: '#111', fontStyle: 'normal', top: '0', right: '0' } : { width: '9px', height: '9px', minWidth: '', padding: '0', borderRadius: '50%', top: '3px', right: '3px' }); b.title = '班同步：' + SY.st + (pn ? '（' + pn + ' 筆待上傳，關畫板或切出 App 時自動上傳）' : ''); }  const m = document.getElementById('syncBtn'); if (m) { m.style.outline = SY.on ? '2px solid ' + (/失敗|離線|錯誤/.test(SY.st) ? '#ef4444' : '#22c55e') : 'none'; m.title = '班即時同步：' + SY.st; } }
     // 省讀取量：畫圖的監聽（整個班的全部筆跡）只在打開畫板後才開、而且換日期不重開；換日期只重開「當天工單」的監聽
     const syWatchBoard = (fb) => {
+      if (SY.guest) return;                                            // 合作中不同步畫圖（自己班的畫不會跑到別班）
       if (SY.unB && SY.bTeam === SY.team) return;
       try { SY.unB && SY.unB(); } catch (e) {}
       SY.bTeam = SY.team; syEnsureSig();
@@ -5998,7 +6003,7 @@
       } catch (e) { SY.st = '錯誤：' + (e && e.message || e); SY.on = false; syUi(); }
     };
     window.syStop = (keepTeam) => { try { SY.unsub && SY.unsub(); } catch (e) {} SY.unsub = null; try { SY.unB && SY.unB(); } catch (e) {} SY.unB = null; SY.bTeam = null; clearTimeout(SY.timer); clearTimeout(SY.ttimer); SY.tReady = false; SY.on = !!keepTeam && !!SY.team; if (!keepTeam) SY.st = '未加入'; };
-    window.syDateChanged = () => { if (SY.team) { SY.tsig = new Map(); SY.tord = new Map(); window.syStart(true); } };
+    window.syDateChanged = () => { if (SY.guest && String(activeDate) !== SY.guest.date) { window.syStop(true); SY.st = '合作中：只同步 ' + SY.guest.date; syUi(); return; } if (SY.team) { SY.tsig = new Map(); SY.tord = new Map(); window.syStart(true); } };
     window.syJoin = async () => {
       let code = await gqPrompt('輸入班代碼（同班的人輸入一樣的代碼才看得到彼此的畫）。\n要新建一個班就用這個隨機的（班代碼＝密碼，別貼在公開群組）；至少 6 碼，只能用英數與 -。', SY.team || ('A-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('')));
       if (code === null) return false; code = code.trim().replace(/[^\w一-龥-]/g, '');
@@ -6007,6 +6012,44 @@
       SY.team = code; SY.by = nm.trim().slice(0, 12) || '未命名'; syPutLS('tpc_sy_team', SY.team); syPutLS('tpc_sy_by', SY.by);
       await window.syStart(); return true;
     };
+    window.syGuestJoin = async () => {
+      if (!SY.team) { await gqAlert('要先加入自己的班'); return; }
+      if (SY.guest) { await gqAlert('已經在合作中：' + SY.guest.team); return; }
+      let code = await gqPrompt('🤝 臨時合作：輸入對方班的班代碼\n\n・只同步「今天的工單」到對方班\n・你班原本今天的工單先收起來，不會傳過去\n・畫圖、月紀錄、待辦都不會跑到對方班\n・結束合作時，今天合作的工單會併回你班（你班也留一份）', '');
+      if (code === null) return; code = code.trim().replace(/[^\w一-龥-]/g, '');
+      if (code.length < 6) { await gqAlert('班代碼至少 6 碼'); return; }
+      if (code === SY.team) { await gqAlert('這就是你自己的班'); return; }
+      const date = String(activeDate);
+      SY.guest = { home: SY.team, team: code, date, stash: clone(tasks) };
+      syPutLS('tpc_sy_guest', JSON.stringify(SY.guest));
+      window.syStop(true); SY.team = code;
+      tasks = []; currentIndex = 0; saveTasks(); renderTasks(true);
+      await window.syStart(true); gqGuestBar(); gqTip('🤝 已加入 ' + code + ' 合作（今天的工單）', 3000);
+    };
+    window.syGuestEnd = async () => {
+      const g = SY.guest; if (!g) return;
+      if (!(await gqConfirm('結束和 ' + g.team + ' 的合作？\n今天合作的工單會併回你班（' + g.home + '），你班原本的工單也會放回來。', { okText: '結束合作' }))) return;
+      const live = String(activeDate) === g.date;
+      const coop = clone(live ? tasks : (monthLogs[g.date] || []));
+      window.syStop(true); SY.team = g.home; SY.guest = null; syPutLS('tpc_sy_guest', 'null');
+      const mine = clone(g.stash || []), key = (t) => t.id || ((t.code || '') + '|' + (t.note || ''));
+      const have = new Set(mine.map(key)), merged = mine.concat(coop.filter(t => !have.has(key(t))));
+      if (live) { tasks = merged; currentIndex = 0; saveTasks(); renderTasks(true); }
+      else { monthLogs[g.date] = merged; persistLogs(); try { updateDateBar(); } catch (e) {} }
+      SY.tsig = new Map(); SY.tord = new Map();
+      await window.syStart();
+      for (const t of coop) for (const pid of (t.photos || [])) { try { const u = await tdPhoto(pid); if (u) tdCloudPhotoPut(pid, u); } catch (e) {} }   // 照片補傳到自己班
+      try { syLogsWatch(); tdWatch(); } catch (e) {}
+      gqGuestBar(); gqTip('✔ 已回到 ' + g.home + '，合作的 ' + coop.length + ' 件併入', 3500);
+    };
+    function gqGuestBar() {
+      let b = document.getElementById('gq-guest-bar');
+      if (!SY.guest) { if (b) b.remove(); return; }
+      if (!b) { b = document.createElement('div'); b.id = 'gq-guest-bar'; b.style.cssText = 'position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 4px);transform:translateX(-50%);z-index:4000;display:flex;gap:8px;align-items:center;padding:6px 8px 6px 14px;border-radius:20px;background:#7c3aed;color:#fff;font:800 13px sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.5)'; document.body.appendChild(b); }
+      b.innerHTML = '🤝 合作中：' + String(SY.guest.team).replace(/[<>&]/g, '') + ' <button style="height:28px;padding:0 10px;border-radius:14px;border:none;background:#fff;color:#7c3aed;font:800 13px sans-serif">結束合作</button>';
+      b.querySelector('button').onclick = () => window.syGuestEnd();
+    }
+    setTimeout(gqGuestBar, 500);
     window.syLeave = async () => { if (!(await gqConfirm('退出這個班？本機的畫會保留，但不再和別人同步。', { okText: '退出' }))) return; window.syStop(false); SY.team = ''; syPutLS('tpc_sy_team', ''); syUi(); };
     window.syClean = async () => {
       const n = await gqPrompt('只保留最近幾天的雲端工單？（含今天；更早的工單全部從雲端刪除，所有人都會看不到；畫圖不受影響）', '7'); if (n === null) return;
@@ -6025,10 +6068,11 @@
       const joined = !!SY.team;
       ov.innerHTML = '<div class="gq-sheet" role="dialog" aria-modal="true"><div class="gq-title"><span>👥 班即時同步</span><button class="gq-x" data-k="c">✕</button></div><div class="gq-msg">' +
         (joined ? `班代碼：<b style="color:#fde047;font-family:var(--mono)">${SY.team.replace(/[<>&]/g, '')}</b>\n你：${SY.by.replace(/[<>&]/g, '')}\n狀態：${String(SY.st).replace(/[<>&]/g, '')}\n\n同班的人輸入同一個班代碼，今天的畫就會即時同步。` : '還沒加入任何班。加入後，你畫的圖會即時出現在同班的手機與電腦。') +
-        '</div><div class="gq-actions" style="flex-direction:column">' + (joined && SY.adm ? '<button class="gq-btn" data-k="lgu" style="background:#0e7490">☁ 備份這支手機的月紀錄（開通人員）</button>' : '') + (joined ? '<button class="gq-btn" data-k="lgd" style="background:#0e7490">⬇ 合併班上的月紀錄備份</button>' : '') + (joined ? '<button class="gq-btn ok" data-k="up">⬆ 立即上傳' + (SY.pend ? '（' + SY.pend + ' 筆）' : '') + '</button><button class="gq-btn primary" data-k="cp">📋 複製班代碼</button><button class="gq-btn" data-k="cl" style="background:transparent;color:#94a3b8;font-weight:600;font-size:13px;border-color:rgba(148,163,184,.4)">🧹 刪除舊的雲端資料</button><button class="gq-btn danger" data-k="lv">退出這個班</button>' : '<button class="gq-btn ok" data-k="jn">加入／建立班</button>') + '</div></div>';
+        '</div><div class="gq-actions" style="flex-direction:column">' + (SY.guest ? '<button class="gq-btn" data-k="ge" style="background:#7c3aed">🤝 結束合作（回到 ' + String(SY.guest.home).replace(/[<>&]/g, '') + '）</button>' : (joined ? '<button class="gq-btn" data-k="gj" style="background:#7c3aed">🤝 臨時和別班合作（今天）</button>' : '')) + (joined && SY.adm ? '<button class="gq-btn" data-k="lgu" style="background:#0e7490">☁ 備份這支手機的月紀錄（開通人員）</button>' : '') + (joined ? '<button class="gq-btn" data-k="lgd" style="background:#0e7490">⬇ 合併班上的月紀錄備份</button>' : '') + (joined ? '<button class="gq-btn ok" data-k="up">⬆ 立即上傳' + (SY.pend ? '（' + SY.pend + ' 筆）' : '') + '</button><button class="gq-btn primary" data-k="cp">📋 複製班代碼</button><button class="gq-btn" data-k="cl" style="background:transparent;color:#94a3b8;font-weight:600;font-size:13px;border-color:rgba(148,163,184,.4)">🧹 刪除舊的雲端資料</button><button class="gq-btn danger" data-k="lv">退出這個班</button>' : '<button class="gq-btn ok" data-k="jn">加入／建立班</button>') + '</div></div>';
       ov.addEventListener('click', async (e) => { const k = e.target.dataset && e.target.dataset.k; if (e.target !== ov && !k) return; ov.remove();
         if (k === 'up') { try { bdSave(); } catch (er) {} await syFlush(); ghSayX(/失敗/.test(SY.st) ? SY.st : '已上傳'); }
         else if (k === 'lgu') await syLogsUp(); else if (k === 'lgd') await syLogsDown();
+        else if (k === 'gj') await syGuestJoin(); else if (k === 'ge') await syGuestEnd();
         else if (k === 'jn') await syJoin(); else if (k === 'lv') await syLeave(); else if (k === 'cl') await syClean();
         else if (k === 'cp') { try { await navigator.clipboard.writeText(SY.team); ghSayX('已複製班代碼'); } catch (er) {} } });
       document.body.appendChild(ov);
@@ -6043,7 +6087,7 @@
     const histTKey2 = (date, t) => date + '|' + (t.code || '') + '|' + (t.note || '');
     const syLogKey = () => String(SY.by || 'noname').replace(/[\/.#\[\]\s]/g, '_');
     async function syLogsUp() {
-      if (!SY.team) return;
+      if (!SY.team || SY.guest) { if (SY.guest) await gqAlert('合作中不能備份月紀錄，結束合作後再備份'); return; }
       const all = Object.assign({}, monthLogs); if (tasks.length) all[activeDate] = tasks;
       const months = {}; Object.keys(all).forEach(d => { const m = d.slice(0, 7); (months[m] = months[m] || {})[d] = all[d]; });
       const fb = await syLoad(); let ok = 0, n = 0, big = [];
@@ -6085,7 +6129,7 @@
     const syLgHash = (str) => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + str.length.toString(36); };
     window.syLogsAutoSoon = (ms) => { if (!SY.adm || !SY.team) return; clearTimeout(syLgT); syLgT = setTimeout(syLogsAutoUp, ms == null ? 15000 : ms); };
     async function syLogsAutoUp() {
-      if (!SY.adm || !SY.team || syLgBusy) return; syLgBusy = true;
+      if (!SY.adm || !SY.team || SY.guest || syLgBusy) return; syLgBusy = true;
       try {
         const all = Object.assign({}, monthLogs); if (tasks.length) all[activeDate] = tasks;
         const months = {}; Object.keys(all).forEach(d => { const m = d.slice(0, 7); (months[m] = months[m] || {})[d] = all[d]; });
@@ -6128,12 +6172,12 @@
       return { add, rm };
     }
     async function syLogsWatch() {
-      if (syLgWatch || !SY.team) return; syLgWatch = true;
+      if (syLgWatch || !SY.team || SY.guest) return; syLgWatch = true;
       try {
         const fb = await syLoad(), team = SY.team;
         fb.watch(`teams/${team}/logs`, (ch, err) => {
           if (err || !ch) { syLgWatch = false; return; }
-          if (team !== SY.team) return;
+          if (team !== SY.team || SY.guest) return;
           const docs = ch.filter(c => !c.local && c.type !== 'removed' && c.data);   // 自己另一台設備傳的也要合併（手機、電腦都會跟上）
           if (!docs.length) return;
           const r = syLogsMergeDocs(docs);
@@ -6580,7 +6624,7 @@
     }
     // ---- 雲端 ----
     const tdErr = (what, e) => { console.warn(what, e); TD.err = what + '：' + ((e && (e.code || e.message)) || e); tdTip('⚠ 待辦同步失敗\n' + TD.err); };   // v185：失敗要讓人看得到（原本只寫在主控台）
-    async function tdCloudPut(t) { if (!SY.team) return; try { const fb = await syLoad(); await fb.set(`teams/${SY.team}/todos`, t.id, { d: JSON.stringify(t), by: SY.by || '', ts: Date.now() }); } catch (e) { tdErr('上傳待辦', e); } }
+    async function tdCloudPut(t) { if (!SY.team) return; try { const fb = await syLoad(); await fb.set(`teams/${SY.guest ? SY.guest.home : SY.team}/todos`, t.id, { d: JSON.stringify(t), by: SY.by || '', ts: Date.now() }); } catch (e) { tdErr('上傳待辦', e); } }
     async function tdCloudPhotoPut(pid, url) { if (!SY.team) return; try { const fb = await syLoad(); await fb.set(`teams/${SY.team}/todophotos`, pid, { d: url, by: SY.by || '' }); } catch (e) { tdErr('上傳照片', e); } }
     async function tdPhoto(pid) {                                      // 先找本機，沒有再去雲端拿（拿到存本機）
       let u = null; try { u = await tdGet('photos', pid); } catch (e) {}
@@ -6589,7 +6633,7 @@
       return u;
     }
     async function tdWatch() {
-      if (TD.watching || !SY.team) return; TD.watching = true;
+      if (TD.watching || !SY.team || SY.guest) return; TD.watching = true;
       try {
         const fb = await syLoad();
         let first = true;
