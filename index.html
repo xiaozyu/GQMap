@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v233</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v234</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -529,6 +529,7 @@
       <div class="float-btn" id="trackingBtn" onclick="carBtnTap()" title="定位：按一下開啟並飛到我的位置；已開且畫面離開我時按一下飛回；畫面已在我的位置時按一下關閉">🚗</div>
       <div id="more-tools" style="display:none">
         <div class="float-btn" id="drawModeBtn" onclick="openBoard()" title="畫圖：展開繪圖工具，直接畫在目前地圖上">✏️</div>
+        <div class="float-btn" id="planBtn" onclick="gqPlans()" title="工程圖：別人給的設計圖（照片／PDF）對位貼到地圖上">📄</div>
         <div class="float-btn" id="todoBtn" onclick="toggleTodoMap()" title="待辦地圖：欠修的電桿／電線（照片＋說明），去施工時提醒、做完註銷">📌</div>
         <div class="float-btn" id="histBtn" onclick="toggleHistPts()" title="歷史標點：顯示以前做過的全部工單位置">🗂</div>
         <div class="float-btn" id="pegBtn" title="街景小人：按住拖到地圖上放開，就看那裡的街景" style="touch-action:none"><svg viewBox="-2 2 44 60" width="30" height="40" style="pointer-events:none"><g class="pg-legL"><rect x="13.5" y="40" width="5.5" height="17" rx="2.5" fill="#1e3a8a"/><rect x="12" y="55" width="8" height="5" rx="2" fill="#3f2a14"/></g><g class="pg-legR"><rect x="21" y="40" width="5.5" height="17" rx="2.5" fill="#1e3a8a"/><rect x="20" y="55" width="8" height="5" rx="2" fill="#3f2a14"/></g><g class="pg-armL"><g transform="rotate(-28 9 24)"><rect x="6" y="10" width="5" height="16" rx="2.5" fill="#1e40af"/><circle cx="8.5" cy="10" r="2.6" fill="#f2c9a0"/></g></g><g class="pg-armR"><g transform="rotate(28 31 24)"><rect x="29" y="10" width="5" height="16" rx="2.5" fill="#1e40af"/><circle cx="31.5" cy="10" r="2.6" fill="#f2c9a0"/></g></g><rect x="11" y="21" width="18" height="21" rx="4" fill="#1e40af"/><path d="M11 24Q11 21 14 21L26 21Q29 21 29 24L29 39L11 39Z" fill="#f97316"/><rect x="11" y="29" width="18" height="2.2" fill="#e5e7eb"/><rect x="11" y="34" width="18" height="2.2" fill="#e5e7eb"/><rect x="19" y="21" width="2" height="18" fill="#1e40af"/><rect x="11" y="38.5" width="18" height="3" fill="#78350f"/><rect x="23.5" y="38" width="4" height="5" rx="1" fill="#9ca3af"/><circle cx="20" cy="14" r="6.5" fill="#f2c9a0"/><circle class="pg-eye" cx="17.8" cy="14.3" r="0.9" fill="#1f2937"/><circle class="pg-eye" cx="22.2" cy="14.3" r="0.9" fill="#1f2937"/><path class="pg-mouth" d="M17.8 17Q20 18.6 22.2 17" stroke="#7c2d12" stroke-width="0.9" fill="none" stroke-linecap="round"/><path d="M12.6 12Q12.8 4.2 20 4Q27.2 4.2 27.4 12Z" fill="#facc15"/><rect x="11" y="11" width="18" height="2.4" rx="1.2" fill="#eab308"/><rect x="19" y="4.4" width="2" height="7" rx="1" fill="#fde047"/></svg></div>
@@ -6844,6 +6845,229 @@
       bar.querySelector('button').onclick = () => { bar.remove(); if (!TD.layer) toggleTodoMap(); const t = hits[0]; map.setView([t.lat, t.lng], Math.max(map.getZoom(), 18)); };
       bar.querySelector('b').onclick = () => bar.remove();
       document.body.appendChild(bar); setTimeout(() => bar.remove(), 15000);
+    }
+    // ==================================================================
+    //  v234：📄 工程圖疊圖（方案 A）— 別班給的設計圖拍照／PDF，點 2～4 支桿輸入圖號，自動對位貼到地圖
+    //   2 點＝等比縮放＋旋轉；3 點＝仿射；4 點以上＝透視校正（手機斜拍的紙也能拉正）
+    //   清單 tpc_plans；圖片存 IndexedDB＋班雲端（同待辦照片），清單同步 teams/{班}/plans
+    // ==================================================================
+    const PL = { list: [], els: new Map(), watching: false };
+    try { PL.list = JSON.parse(localStorage.getItem('tpc_plans') || '[]'); } catch (e) { PL.list = []; }
+    try { map.createPane('planPane'); const pp = map.getPane('planPane'); pp.style.zIndex = 395; pp.style.pointerEvents = 'none'; } catch (e) {}
+    const plSave = (pl) => { localStorage.setItem('tpc_plans', JSON.stringify(PL.list)); if (pl) plCloudPut(pl); plDraw(); };
+    async function plCloudPut(pl) { if (!SY.team) return; try { const fb = await syLoad(); await fb.set(`teams/${SY.team}/plans`, pl.id, { d: JSON.stringify(pl), by: SY.by || '', ts: Date.now() }); } catch (e) {} }
+    async function plCloudDel(id) { if (!SY.team) return; try { const fb = await syLoad(); await fb.del(`teams/${SY.team}/plans`, id); } catch (e) {} }
+    async function plWatch() {
+      if (PL.watching || !SY.team) return; PL.watching = true;
+      try {
+        const fb = await syLoad(); let first = true;
+        fb.watch(`teams/${SY.team}/plans`, (ch, err) => {
+          if (err || !ch) { PL.watching = false; return; }
+          if (first) { first = false; const cloud = new Set(ch.map(c => c.id)); PL.list.forEach(pl => { if (!cloud.has(pl.id)) { plCloudPut(pl); tdGet('photos', pl.pid).then(u => { if (u) tdCloudPhotoPut(pl.pid, u); }).catch(() => {}); } }); }
+          let n = 0;
+          ch.forEach(c => {
+            if (c.local) return;
+            if (c.type === 'removed') { const k = PL.list.findIndex(x => x.id === c.id); if (k >= 0) { PL.list.splice(k, 1); n++; } return; }
+            let pl; try { pl = JSON.parse(c.data.d); } catch (e) { return; }
+            const k = PL.list.findIndex(x => x.id === pl.id);
+            if (k < 0) { PL.list.push(pl); n++; } else if ((pl.ut || 0) > (PL.list[k].ut || 0)) { pl.vis = PL.list[k].vis; pl.op = PL.list[k].op; PL.list[k] = pl; n++; }   // 顯示／透明度是每支手機自己的
+          });
+          if (n) { localStorage.setItem('tpc_plans', JSON.stringify(PL.list)); plDraw(); }
+        });
+      } catch (e) { PL.watching = false; }
+    }
+    // 圖號 → 地圖座標（有台電實測就用實測）
+    function plCodeLL(code) { const tw = taipowerToTWD67(code); if (!tw) return null; const w = twd67ToWGS84(tw[0], tw[1]); return L.latLng(w.lat, w.lng); }
+    // 解線性方程（高斯消去）
+    function plSolve(A, b) {
+      const n = b.length, M = A.map((r, i) => r.concat(b[i]));
+      for (let c = 0; c < n; c++) {
+        let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+        [M[c], M[p]] = [M[p], M[c]]; if (Math.abs(M[c][c]) < 1e-12) return null;
+        for (let r = 0; r < n; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+      }
+      return M.map((r, i) => r[n] / r[i]);
+    }
+    // 圖片像素 (u,v) → 目標點 (x,y) 的 3×3 轉換 [h0..h8]
+    function plHomography(src, dst) {
+      const n = src.length;
+      if (n === 2) {                                                    // 等比：z = a·w + b（複數）
+        const [w1, w2] = src, [z1, z2] = dst;
+        const dwx = w2[0] - w1[0], dwy = w2[1] - w1[1], dzx = z2[0] - z1[0], dzy = z2[1] - z1[1], d = dwx * dwx + dwy * dwy;
+        const a = (dzx * dwx + dzy * dwy) / d, b = (dzy * dwx - dzx * dwy) / d;   // a+bi = dz/dw
+        return [a, -b, z1[0] - (a * w1[0] - b * w1[1]), b, a, z1[1] - (b * w1[0] + a * w1[1]), 0, 0, 1];
+      }
+      if (n === 3) {
+        const A = [], bx = [];
+        src.forEach(([u, v], i) => { A.push([u, v, 1]); bx.push(dst[i][0]); });
+        const px = plSolve(A, bx), py = plSolve(A, dst.map(d => d[1])); if (!px || !py) return null;
+        return [px[0], px[1], px[2], py[0], py[1], py[2], 0, 0, 1];
+      }
+      const AtA = Array.from({ length: 8 }, () => new Array(8).fill(0)), Atb = new Array(8).fill(0);   // 最小平方 DLT
+      src.forEach(([u, v], i) => {
+        const [x, y] = dst[i];
+        [[u, v, 1, 0, 0, 0, -u * x, -v * x, x], [0, 0, 0, u, v, 1, -u * y, -v * y, y]].forEach(r => { for (let a = 0; a < 8; a++) { Atb[a] += r[a] * r[8]; for (let b = 0; b < 8; b++) AtA[a][b] += r[a] * r[b]; } });
+      });
+      const h = plSolve(AtA, Atb); return h ? h.concat(1) : null;
+    }
+    const plApplyH = (h, u, v) => { const w = h[6] * u + h[7] * v + h[8]; return [(h[0] * u + h[1] * v + h[2]) / w, (h[3] * u + h[4] * v + h[5]) / w]; };
+    // 地圖上畫出來：圖片放在 planPane，用 CSS matrix3d 直接套轉換
+    function plPlace(pl, el) {
+      const pts = (pl.pts || []).filter(q => q.code), dst = [];
+      for (const q of pts) { const ll = plCodeLL(q.code); if (!ll) return false; const lp = map.latLngToLayerPoint(ll); dst.push([lp.x, lp.y]); }
+      if (dst.length < 2) return false;
+      const h = plHomography(pts.map(q => [q.u, q.v]), dst); if (!h) return false;
+      el.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,${h[8]})`;
+      el.style.opacity = pl.op == null ? 0.8 : pl.op; return true;
+    }
+    async function plDraw() {
+      const pane = map.getPane('planPane'); if (!pane) return;
+      const want = new Set(PL.list.filter(p => p.vis !== false).map(p => p.id));
+      PL.els.forEach((el, id) => { if (!want.has(id)) { el.remove(); PL.els.delete(id); } });
+      for (const pl of PL.list) {
+        if (!want.has(pl.id)) continue;
+        let el = PL.els.get(pl.id);
+        if (!el) {
+          el = document.createElement('img'); el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;pointer-events:none;user-select:none';
+          PL.els.set(pl.id, el); pane.appendChild(el);
+          const u = await tdPhoto(pl.pid).catch(() => null); if (u) el.src = u;
+        }
+        if (!plPlace(pl, el)) el.style.display = 'none'; else el.style.display = '';
+      }
+    }
+    map.on('zoomstart', () => { const pp = map.getPane('planPane'); if (pp) pp.style.visibility = 'hidden'; });
+    map.on('zoomend viewreset', () => { const pp = map.getPane('planPane'); if (pp) pp.style.visibility = ''; PL.list.forEach(pl => { const el = PL.els.get(pl.id); if (el) plPlace(pl, el); }); });
+    setTimeout(() => { plDraw(); plWatch(); }, 1500);
+    // PDF → 每頁一張圖
+    async function plPdfToImages(file) {
+      const lib = window.pdfjsLib; if (!lib) throw new Error('PDF 元件還沒載入');
+      const doc = await lib.getDocument({ data: await file.arrayBuffer() }).promise, out = [];
+      for (let i = 1; i <= Math.min(doc.numPages, 10); i++) {
+        const pg = await doc.getPage(i), vp0 = pg.getViewport({ scale: 1 }), sc = Math.min(4, 2600 / Math.max(vp0.width, vp0.height)), vp = pg.getViewport({ scale: sc });
+        const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        await pg.render({ canvasContext: g, viewport: vp }).promise;
+        let q = 0.85, u = c.toDataURL('image/jpeg', q); while (u.length > 900000 && q > 0.4) { q -= 0.08; u = c.toDataURL('image/jpeg', q); }
+        out.push(u);
+      }
+      return out;
+    }
+    // 清單畫面
+    window.gqPlans = function () {
+      const esc = (t) => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const ov = document.createElement('div'); ov.className = 'gq-overlay';
+      const draw = () => {
+        ov.innerHTML = '<div class="gq-sheet" style="max-width:520px;max-height:calc(100dvh - 32px);overflow-y:auto">' +
+          '<div style="display:flex;align-items:center;gap:8px"><div style="flex:1;font-weight:800;font-size:17px;color:#38bdf8">📄 工程圖（' + PL.list.length + '）</div>' +
+          '<button class="gq-btn primary" data-k="add">＋ 加圖</button></div>' +
+          '<div style="color:#94a3b8;font-size:12px">別班給的設計圖拍照或 PDF → 在圖上點 2～4 支桿、輸入圖號 → 自動貼到地圖對齊。4 點可以把斜拍的紙拉正。</div>' +
+          (PL.list.length ? PL.list.map(pl => '<div style="display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid #334155;border-radius:10px">' +
+            '<div style="display:flex;align-items:center;gap:8px"><button data-vis="' + pl.id + '" style="width:40px;height:40px;border-radius:10px;border:none;background:' + (pl.vis === false ? '#1e293b' : '#16a34a') + ';color:#fff;font-size:18px">' + (pl.vis === false ? '🙈' : '👁') + '</button>' +
+            '<div data-go="' + pl.id + '" style="flex:1;min-width:0;cursor:pointer"><div style="color:#e2e8f0;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(pl.name) + '</div><div style="color:#94a3b8;font-size:12px">' + ((pl.pts || []).length >= 2 ? '已對位 ' + pl.pts.length + ' 點・點這裡移過去' : '⚠ 還沒對位') + '</div></div>' +
+            '<button data-al="' + pl.id + '" class="gq-btn" style="min-width:0;padding:0 10px">📍 對位</button><button data-del="' + pl.id + '" class="gq-btn" style="min-width:0;padding:0 10px">🗑</button></div>' +
+            '<input type="range" min="0.2" max="1" step="0.05" value="' + (pl.op == null ? 0.8 : pl.op) + '" data-op="' + pl.id + '" style="width:100%"></div>').join('')
+            : '<div style="color:#64748b;text-align:center;padding:18px">還沒有工程圖</div>') +
+          '<div style="display:flex;justify-content:flex-end"><button class="gq-btn" data-k="x">關閉</button></div></div>';
+        ov.querySelector('[data-k="x"]').onclick = () => ov.remove();
+        ov.querySelector('[data-k="add"]').onclick = () => {
+          const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*,application/pdf'; inp.multiple = true;
+          inp.onchange = async () => {
+            const files = [...inp.files]; if (!files.length) return; ov.remove();
+            const urls = [];
+            for (const f of files) {
+              gqTip('讀取 ' + f.name + '…', 0);
+              try { if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) urls.push(...(await plPdfToImages(f))); else urls.push(await gqSheetShrink(f)); } catch (e) { gqAlert('讀不了 ' + f.name + '：' + e.message); }
+            }
+            gqTip('', 1);
+            const added = [];
+            for (let i = 0; i < urls.length; i++) {
+              const pid = 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+              try { await tdPut('photos', pid, urls[i]); } catch (e) {}
+              tdCloudPhotoPut(pid, urls[i]);
+              const pl = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid, name: (files.length === 1 && urls.length === 1 ? files[0].name.replace(/\.\w+$/, '') : '工程圖 ' + (PL.list.length + 1)), pts: [], vis: true, op: 0.8, ut: Date.now() };
+              PL.list.push(pl); added.push(pl);
+            }
+            plSave(); for (const pl of added) plCloudPut(pl);
+            if (added.length) plAlign(added, 0);
+          };
+          inp.click();
+        };
+        ov.querySelectorAll('[data-vis]').forEach(b => b.onclick = () => { const pl = PL.list.find(x => x.id === b.dataset.vis); pl.vis = pl.vis === false; plSave(); draw(); });
+        ov.querySelectorAll('[data-op]').forEach(r => r.oninput = () => { const pl = PL.list.find(x => x.id === r.dataset.op); pl.op = +r.value; const el = PL.els.get(pl.id); if (el) el.style.opacity = pl.op; localStorage.setItem('tpc_plans', JSON.stringify(PL.list)); });
+        ov.querySelectorAll('[data-al]').forEach(b => b.onclick = () => { ov.remove(); plAlign([PL.list.find(x => x.id === b.dataset.al)], 0); });
+        ov.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const pl = PL.list.find(x => x.id === b.dataset.go); const lls = (pl.pts || []).map(q => plCodeLL(q.code)).filter(Boolean); if (lls.length) { ov.remove(); pl.vis = true; plSave(); map.fitBounds(L.latLngBounds(lls).pad(0.6), { maxZoom: 18 }); } });
+        ov.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const pl = PL.list.find(x => x.id === b.dataset.del); if (!(await gqConfirm('刪除「' + pl.name + '」？（全班的都會刪）', { okText: '刪除' }))) return; PL.list = PL.list.filter(x => x !== pl); plCloudDel(pl.id); plSave(); draw(); });
+      };
+      document.body.appendChild(ov); draw();
+    };
+    // 對位畫面：看圖、點桿、輸入圖號
+    async function plAlign(list, k) {
+      const pl = list[k]; if (!pl) return;
+      const url = await tdPhoto(pl.pid).catch(() => null); if (!url) { gqAlert('讀不到這張圖'); return; }
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;inset:0;z-index:5500;background:#0b0f19;display:flex;flex-direction:column;touch-action:none;user-select:none';
+      ov.innerHTML = '<div class="pa-ph" style="position:relative;flex:1;min-height:0;overflow:hidden;background:#111"><img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;max-width:none"><div class="pa-dots" style="position:absolute;inset:0;pointer-events:none"></div>' +
+        '<div style="position:absolute;left:8px;right:8px;top:8px;padding:8px 12px;border-radius:12px;background:rgba(0,0,0,.72);color:#fde047;font:800 14px sans-serif;text-align:center">點圖上的電桿 → 輸入它的圖號（DA11 這種只寫後半也可以）<br><span style="color:#cbd5e1;font-weight:700;font-size:12px">至少 2 點；4 點分散在四角最準（可把斜拍拉正）・兩指縮放移動</span></div></div>' +
+        '<div style="padding:8px;background:#0f172a;border-top:1px solid #334155;display:flex;flex-direction:column;gap:6px"><div class="pa-list" style="display:flex;gap:6px;flex-wrap:wrap;min-height:30px"></div>' +
+        '<div style="display:flex;gap:6px"><input class="pa-name" value="" placeholder="圖名" style="flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:8px;color:#e2e8f0;font:700 15px sans-serif;padding:8px">' +
+        '<button class="pa-x" style="height:44px;padding:0 14px;border-radius:10px;border:1px solid #475569;background:transparent;color:#fff;font:800 15px sans-serif">取消</button>' +
+        '<button class="pa-ok" style="height:44px;padding:0 18px;border-radius:10px;border:none;background:#16a34a;color:#fff;font:800 15px sans-serif">✔ 貼到地圖</button></div></div>';
+      document.body.appendChild(ov);
+      const ph = ov.querySelector('.pa-ph'), img = ph.querySelector('img'), dots = ov.querySelector('.pa-dots'), lst = ov.querySelector('.pa-list');
+      ov.querySelector('.pa-name').value = pl.name || '';
+      const pts = (pl.pts || []).map(q => Object.assign({}, q));
+      let W = 1, H = 1, base = 1, sc = 1, ox = 0, oy = 0;
+      const fit = () => { base = Math.min(ph.clientWidth / W, ph.clientHeight / H); sc = 1; ox = (ph.clientWidth - W * base) / 2; oy = (ph.clientHeight - H * base) / 2; };
+      const apply = () => { img.style.transform = `translate(${ox}px,${oy}px) scale(${base * sc})`; drawDots(); };
+      const zoomAt = (ns, cx, cy) => { ns = Math.max(1, Math.min(10, ns)); const f = ns / sc; ox = cx - (cx - ox) * f; oy = cy - (cy - oy) * f; sc = ns; };
+      function drawDots() {
+        const k = base * sc;
+        dots.innerHTML = pts.map((q, i) => `<div style="position:absolute;left:${ox + q.u * k}px;top:${oy + q.v * k}px;transform:translate(-50%,-50%);width:26px;height:26px;border-radius:13px;background:#ef4444;border:2px solid #fff;color:#fff;font:900 13px/22px sans-serif;text-align:center">${i + 1}</div><div style="position:absolute;left:${ox + q.u * k + 16}px;top:${oy + q.v * k - 10}px;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.75);color:#fde047;font:800 12px monospace">${q.code}</div>`).join('');
+        lst.innerHTML = pts.length ? pts.map((q, i) => `<span data-i="${i}" style="padding:6px 10px;border-radius:14px;background:#1e293b;color:#fde047;font:800 13px monospace">${i + 1}. ${q.code} ✕</span>`).join('') : '<span style="color:#64748b;font:700 13px sans-serif">還沒有點</span>';
+        lst.querySelectorAll('[data-i]').forEach(x => x.onclick = () => { pts.splice(+x.dataset.i, 1); drawDots(); });
+      }
+      img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; fit(); apply(); }; img.src = url;
+      let lastSheet = (pts.find(q => q.code) || {}).code ? pts.find(q => q.code).code.slice(0, 5) : '';
+      const P = new Map(); let pinch = null, pan = null, downAt = null;
+      ph.addEventListener('pointerdown', (e) => {
+        ph.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY }); const r = ph.getBoundingClientRect();
+        if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: sc, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, ox, oy }; pan = null; downAt = null; }
+        else { pan = { x: e.clientX, y: e.clientY, ox, oy }; downAt = { x: e.clientX, y: e.clientY, t: Date.now() }; }
+      });
+      ph.addEventListener('pointermove', (e) => {
+        if (!P.has(e.pointerId)) return; P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinch && P.size >= 2) { const [a, b] = [...P.values()], r = ph.getBoundingClientRect(), cx = (a.x + b.x) / 2 - r.left, cy = (a.y + b.y) / 2 - r.top; sc = pinch.s; ox = pinch.ox + cx - pinch.cx; oy = pinch.oy + cy - pinch.cy; zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, cx, cy); apply(); }
+        else if (pan) { ox = pan.ox + e.clientX - pan.x; oy = pan.oy + e.clientY - pan.y; apply(); }
+      });
+      const up = async (e) => {
+        P.delete(e.pointerId); if (P.size < 2) pinch = null;
+        if (downAt && !P.size && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8 && Date.now() - downAt.t < 500) {   // 點一下（沒拖動）＝標一個桿
+          const r = ph.getBoundingClientRect(), k = base * sc, u = (e.clientX - r.left - ox) / k, v = (e.clientY - r.top - oy) / k;
+          downAt = null; pan = null;
+          if (u < 0 || v < 0 || u > W || v > H) return;
+          const raw = await gqPrompt('第 ' + (pts.length + 1) + ' 點的圖號' + (lastSheet ? '（只寫 DA11 會自動加上 ' + lastSheet + '）' : '（例 G7150DA11）'), '');
+          if (!raw) return;
+          let c = String(raw).toUpperCase().replace(/[\s\-\/]/g, '');
+          if (/^[A-H][A-E]\d{2}(\d{2})?$/.test(c) && lastSheet) c = lastSheet + c;
+          c = sanitizeTaipowerCode(/^\d{4}/.test(c) ? 'G' + c : c);
+          if (!/^[A-Z]\d{4}[A-H][A-E]\d{2}/.test(c) || !plCodeLL(c)) { gqTip('圖號格式不對：' + raw, 2500); return; }
+          lastSheet = c.slice(0, 5); pts.push({ u, v, code: c }); drawDots();
+          return;
+        }
+        downAt = null; if (!P.size) pan = null;
+      };
+      ph.addEventListener('pointerup', up); ph.addEventListener('pointercancel', (e) => { P.delete(e.pointerId); pinch = null; pan = null; downAt = null; });
+      ov.querySelector('.pa-x').onclick = () => { ov.remove(); if (list[k + 1]) plAlign(list, k + 1); };
+      ov.querySelector('.pa-ok').onclick = () => {
+        if (pts.length < 2) { gqTip('至少要 2 點', 2000); return; }
+        pl.pts = pts; pl.name = ov.querySelector('.pa-name').value.trim() || pl.name; pl.vis = true; pl.ut = Date.now();
+        ov.remove(); plSave(pl);
+        const lls = pts.map(q => plCodeLL(q.code)).filter(Boolean);
+        // 把圖的四個角也算進去，整張圖都在畫面內
+        const tl = (() => { try { const h = plHomography(pts.map(q => [q.u, q.v]), lls.map(ll => { const p = L.CRS.EPSG3857.project(ll); return [p.x, p.y]; })); return h ? [[0, 0], [W, 0], [W, H], [0, H]].map(([u, v]) => { const [x, y] = plApplyH(h, u, v); return L.CRS.EPSG3857.unproject(L.point(x, y)); }) : []; } catch (er) { return []; } })();
+        map.fitBounds(L.latLngBounds(lls.concat(tl)).pad(0.05), { maxZoom: 19 });
+        gqTip('✔ 已貼到地圖' + (pts.length >= 4 ? '（透視校正）' : pts.length === 3 ? '（仿射）' : ''), 2500);
+        if (list[k + 1]) setTimeout(() => plAlign(list, k + 1), 600);
+      };
     }
     tdLoad().then(() => { tdBadge(); setTimeout(() => { todoCheckSoon(); try { if (SY.team) tdWatch(); } catch (e) {} }, 3000); });
     const moreIsOpen = () => document.getElementById('more-tools').style.display === 'flex';
