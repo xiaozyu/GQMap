@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v237</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v238</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -7309,11 +7309,19 @@
 
     // v203 送去台電報工：把這天的工單紀錄放進網址 #gq=…，開台電 NDCIS；「巨擎快速報工」腳本接手（資料不會送到台電伺服器，# 後面只有瀏覽器看得到）
     document.getElementById('btn-action-report').onclick = () => {
-      const records = monthLogs[selectedDate];
-      if (!records || records.length === 0) { alert('這天沒有工單紀錄'); return; }
+      const records = (selectedDate === activeDate && tasks.length) ? tasks : monthLogs[selectedDate];   // v238：今天的工單還沒進月紀錄 → 直接用畫面上的
+      if (!records || records.length === 0) { gqAlert('這天沒有工單紀錄'); return; }
       const text = `${selectedDate} 工單紀錄：\n` + records.map((t, idx) => `#${idx + 1} | ${t.time || ''} ${t.isND ? '[ND] ' : ''}${t.code} ${t.note || ''}`).join('\n');
       const b64 = btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      window.open('https://service.taipower.com.tw/ndcis/web/#gq=' + b64, '_blank');
+      const url = 'https://service.taipower.com.tw/ndcis/web/#gq=' + b64;
+      let w = null; try { w = window.open(url, '_blank'); } catch (e) {}
+      if (!w) {                                                        // 被擋（電腦版 App 視窗、彈出視窗封鎖）→ 給一個可以點的連結，順便複製工單文字
+        silentCopy(text);
+        const ov = document.createElement('div'); ov.className = 'gq-overlay';
+        ov.innerHTML = '<div class="gq-sheet"><div class="gq-title"><span>📤 送去台電報工</span></div><div class="gq-msg">瀏覽器擋住了自動開新分頁。按下面的按鈕開台電報工頁（工單文字也已經複製，腳本沒接到時可以直接貼）。</div><div class="gq-actions"><button class="gq-btn" data-k="x">取消</button><a class="gq-btn ok" href="' + url + '" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">開台電報工頁</a></div></div>';
+        ov.addEventListener('click', (e) => { if (e.target === ov || e.target.dataset.k === 'x' || e.target.tagName === 'A') setTimeout(() => ov.remove(), 50); });
+        document.body.appendChild(ov);
+      }
     };
 
     // 複製目前畫面到另一天：採「追加」，相同工單略過，絕不覆蓋原有紀錄
