@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v238</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v239</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -529,6 +529,7 @@
       <div class="float-btn" id="trackingBtn" onclick="carBtnTap()" title="定位：按一下開啟並飛到我的位置；已開且畫面離開我時按一下飛回；畫面已在我的位置時按一下關閉">🚗</div>
       <div id="more-tools" style="display:none">
         <div class="float-btn" id="drawModeBtn" onclick="openBoard()" title="畫圖：展開繪圖工具，直接畫在目前地圖上">✏️</div>
+        <div class="float-btn" id="wsBtn" onclick="gqWorkspace()" title="工區：切到別班看他們今天的工單和施工圖">🔀</div>
         <div class="float-btn" id="todoBtn" onclick="toggleTodoMap()" title="待辦地圖：欠修的電桿／電線（照片＋說明），去施工時提醒、做完註銷">📌</div>
         <div class="float-btn" id="histBtn" onclick="toggleHistPts()" title="歷史標點：顯示以前做過的全部工單位置">🗂</div>
         <div class="float-btn" id="pegBtn" title="街景小人：按住拖到地圖上放開，就看那裡的街景" style="touch-action:none"><svg viewBox="-2 2 44 60" width="30" height="40" style="pointer-events:none"><g class="pg-legL"><rect x="13.5" y="40" width="5.5" height="17" rx="2.5" fill="#1e3a8a"/><rect x="12" y="55" width="8" height="5" rx="2" fill="#3f2a14"/></g><g class="pg-legR"><rect x="21" y="40" width="5.5" height="17" rx="2.5" fill="#1e3a8a"/><rect x="20" y="55" width="8" height="5" rx="2" fill="#3f2a14"/></g><g class="pg-armL"><g transform="rotate(-28 9 24)"><rect x="6" y="10" width="5" height="16" rx="2.5" fill="#1e40af"/><circle cx="8.5" cy="10" r="2.6" fill="#f2c9a0"/></g></g><g class="pg-armR"><g transform="rotate(28 31 24)"><rect x="29" y="10" width="5" height="16" rx="2.5" fill="#1e40af"/><circle cx="31.5" cy="10" r="2.6" fill="#f2c9a0"/></g></g><rect x="11" y="21" width="18" height="21" rx="4" fill="#1e40af"/><path d="M11 24Q11 21 14 21L26 21Q29 21 29 24L29 39L11 39Z" fill="#f97316"/><rect x="11" y="29" width="18" height="2.2" fill="#e5e7eb"/><rect x="11" y="34" width="18" height="2.2" fill="#e5e7eb"/><rect x="19" y="21" width="2" height="18" fill="#1e40af"/><rect x="11" y="38.5" width="18" height="3" fill="#78350f"/><rect x="23.5" y="38" width="4" height="5" rx="1" fill="#9ca3af"/><circle cx="20" cy="14" r="6.5" fill="#f2c9a0"/><circle class="pg-eye" cx="17.8" cy="14.3" r="0.9" fill="#1f2937"/><circle class="pg-eye" cx="22.2" cy="14.3" r="0.9" fill="#1f2937"/><path class="pg-mouth" d="M17.8 17Q20 18.6 22.2 17" stroke="#7c2d12" stroke-width="0.9" fill="none" stroke-linecap="round"/><path d="M12.6 12Q12.8 4.2 20 4Q27.2 4.2 27.4 12Z" fill="#facc15"/><rect x="11" y="11" width="18" height="2.4" rx="1.2" fill="#eab308"/><rect x="19" y="4.4" width="2" height="7" rx="1" fill="#fde047"/></svg></div>
@@ -4531,7 +4532,7 @@
     }
 
     // ---- 資料與繪製（筆跡存 Mercator 公尺座標，與畫板範圍無關，重開還在）----
-    const bdKey = () => 'tpc_board_all';                                   // v124：畫圖不分日期，全部畫在同一張圖上
+    const bdKey = () => (typeof SY !== 'undefined' && SY.guest && SY.guest.ws) ? 'tpcws_board_' + SY.guest.team : 'tpc_board_all';   // v124：畫圖不分日期；v239：在別的工區時用那個工區自己的圖（不跟自己班的混）
     (function bdMigrateAll() {                                              // 一次性：把舊的「每天一張」全部併進 tpc_board_all（依日期由舊到新、依 id 去重），成功寫入後才刪舊的
       try {
         const olds = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && /^tpc_board_\d{4}-\d{2}-\d{2}$/.test(k)) olds.push(k); }
@@ -5867,7 +5868,7 @@
     // v236：🤝 臨時合作 — 到別班一起做：只同步「今天的工單」到對方班；自己班原本的工單、畫圖、月紀錄都不碰
     //   結束合作時，今天合作的工單會併回自己班（A 班也留一份），照片也補傳到自己班
     try { SY.guest = JSON.parse(syGet('tpc_sy_guest', 'null')); } catch (e) { SY.guest = null; }
-    if (SY.guest && SY.guest.team && SY.guest.home === SY.team) SY.team = SY.guest.team; else SY.guest = null;
+    if (SY.guest && SY.guest.team && (SY.guest.home || '') === (SY.team || '')) SY.team = SY.guest.team; else SY.guest = null;
     const syNewId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
     // v161：SY.sig 改存「內容指紋」（FNV-1a 雜湊＋長度），並存進本機 → 重開 App 不必重讀雲端全部筆跡也知道哪些已同步
     const syHash = (js) => { let h = 0x811c9dc5; for (let i = 0; i < js.length; i++) { h ^= js.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + '.' + js.length.toString(36); };
@@ -5940,7 +5941,7 @@
       return n;
     }
     async function syFlush() {                                       // 本機的變動 → 雲端（新增／修改的筆跡、被刪掉的筆跡），一次打包
-      clearTimeout(SY.timer); SY.timer = 0; if (!SY.on || !SY.fb || !SY.team || SY.guest) return;
+      clearTimeout(SY.timer); SY.timer = 0; if (!SY.on || !SY.fb || !SY.team || (SY.guest && !SY.guest.ws)) return;
       const { key, live, arr } = syBoardArr();
       const cur = new Map(); let touched = false;
       arr.forEach(sh => {
@@ -5973,7 +5974,7 @@
     function syUi() { const b = document.getElementById('bd-syncdot'); if (b) { b.style.display = SY.on ? '' : 'none'; const bad = /失敗|離線|錯誤/.test(SY.st), pn = SY.pend || 0; b.style.background = bad ? '#ef4444' : (pn ? '#f59e0b' : '#22c55e'); b.textContent = pn && !bad ? (pn > 99 ? '99+' : String(pn)) : ''; Object.assign(b.style, pn && !bad ? { width: 'auto', height: '14px', minWidth: '14px', padding: '0 3px', borderRadius: '7px', font: '700 9px/14px sans-serif', color: '#111', fontStyle: 'normal', top: '0', right: '0' } : { width: '9px', height: '9px', minWidth: '', padding: '0', borderRadius: '50%', top: '3px', right: '3px' }); b.title = '班同步：' + SY.st + (pn ? '（' + pn + ' 筆待上傳，關畫板或切出 App 時自動上傳）' : ''); }  const m = document.getElementById('syncBtn'); if (m) { m.style.outline = SY.on ? '2px solid ' + (/失敗|離線|錯誤/.test(SY.st) ? '#ef4444' : '#22c55e') : 'none'; m.title = '班即時同步：' + SY.st; } }
     // 省讀取量：畫圖的監聽（整個班的全部筆跡）只在打開畫板後才開、而且換日期不重開；換日期只重開「當天工單」的監聽
     const syWatchBoard = (fb) => {
-      if (SY.guest) return;                                            // 合作中不同步畫圖（自己班的畫不會跑到別班）
+      if (SY.guest && !SY.guest.ws) return;                            // 合作中不同步畫圖（自己班的畫不會跑到別班）；工區模式用工區自己的圖，照常同步
       if (SY.unB && SY.bTeam === SY.team) return;
       try { SY.unB && SY.unB(); } catch (e) {}
       SY.bTeam = SY.team; syEnsureSig();
@@ -6018,9 +6019,95 @@
       SY.team = code; SY.by = nm.trim().slice(0, 12) || '未命名'; syPutLS('tpc_sy_team', SY.team); syPutLS('tpc_sy_by', SY.by);
       await window.syStart(); return true;
     };
+    // ==================================================================
+    //  v239：🔀 工區 — 一鍵切到別班（例如雅潭）看他們今天的工單和畫的圖，再一鍵切回
+    //   ・工單：只能看（開通的人可以改）；畫圖：照原本規則，自己畫的自己能改、開通的人能改全部
+    //   ・自己班今天的工單先收起來、畫圖分開存，切回來原封不動；可選擇把工區今天的工單存一份到自己班
+    //   ・LINE 分享連結 ?ws=班代碼&wsn=名稱 → 點開後加進工區清單
+    // ==================================================================
+    const wsGet = () => { try { return JSON.parse(localStorage.getItem('tpc_ws') || '[]'); } catch (e) { return []; } };
+    const wsPut = (a) => { try { localStorage.setItem('tpc_ws', JSON.stringify(a)); } catch (e) {} };
+    const wsAdd = (code, name) => { const a = wsGet().filter(x => x.code !== code); a.unshift({ code, name: name || code }); wsPut(a.slice(0, 12)); };
+    async function wsEnter(code, name) {
+      if (SY.guest) await wsLeave(true);
+      if (code === SY.team) return;
+      const date = String(activeDate), wasOn = BD.on;
+      if (wasOn) { try { closeBoard(true); } catch (e) {} }
+      SY.guest = { home: SY.team || '', team: code, name: name || code, date, stash: clone(tasks), ws: true };
+      syPutLS('tpc_sy_guest', JSON.stringify(SY.guest));
+      window.syStop(true); SY.team = code; SY.tsig = new Map(); SY.tord = new Map();
+      tasks = []; currentIndex = 0; saveTasks(); renderTasks(true);
+      if (!SY.by) { const nm = await gqPrompt('你的名字（在工區畫圖時顯示）', ''); SY.by = (nm || '').trim().slice(0, 12) || '訪客'; syPutLS('tpc_sy_by', SY.by); }
+      SY.boardWanted = true; await window.syStart(); gqGuestBar();
+      if (wasOn) setTimeout(() => { try { openBoard(); } catch (e) {} }, 300);
+      gqTip('🔀 已切到工區「' + (name || code) + '」' + (SY.adm ? '' : '（工單只能看）'), 3000);
+    }
+    async function wsLeave(silent) {
+      const g = SY.guest; if (!g || !g.ws) return;
+      let keep = false;
+      if (!silent && g.home) keep = await gqConfirm('切回自己班。\n要把「' + g.name + '」今天的工單也存一份到你班嗎？', { okText: '存一份', cancelText: '不用' });
+      const wasOn = BD.on; if (wasOn) { try { closeBoard(true); } catch (e) {} }
+      const live = String(activeDate) === g.date, coop = keep ? clone(live ? tasks : (monthLogs[g.date] || [])) : [];
+      window.syStop(true); SY.team = g.home; SY.guest = null; syPutLS('tpc_sy_guest', 'null');
+      const mine = clone(g.stash || []), key = (t) => t.id || ((t.code || '') + '|' + (t.note || ''));
+      const have = new Set(mine.map(key)), merged = mine.concat(coop.filter(t => !have.has(key(t))));
+      if (live) { tasks = merged; currentIndex = 0; saveTasks(); renderTasks(true); } else { monthLogs[g.date] = merged; persistLogs(); }
+      SY.tsig = new Map(); SY.tord = new Map();
+      if (SY.team) { await window.syStart(); for (const t of coop) for (const pid of (t.photos || [])) { try { const u = await tdPhoto(pid); if (u) tdCloudPhotoPut(pid, u); } catch (e) {} } try { syLogsWatch(); tdWatch(); } catch (e) {} }
+      else { window.syStop(); }
+      gqGuestBar(); if (wasOn) setTimeout(() => { try { openBoard(); } catch (e) {} }, 300);
+      if (!silent) gqTip('↩ 已回到自己班' + (coop.length ? '，存了 ' + coop.length + ' 件' : ''), 3000);
+    }
+    window.gqWorkspace = function () {
+      const esc = (t) => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const ov = document.createElement('div'); ov.className = 'gq-overlay';
+      const draw = () => {
+        const list = wsGet(), cur = SY.guest && SY.guest.ws ? SY.guest.team : null, home = SY.guest ? SY.guest.home : SY.team;
+        const row = (label, sub, k, active) => '<button data-go="' + k + '" class="gq-btn" style="width:100%;justify-content:flex-start;text-align:left;height:auto;padding:10px 12px;' + (active ? 'background:#16a34a' : '') + '"><div><div style="font-weight:800">' + label + (active ? '　✓ 目前' : '') + '</div><div style="font-size:12px;opacity:.75">' + sub + '</div></div></button>';
+        ov.innerHTML = '<div class="gq-sheet" style="max-width:440px;max-height:calc(100dvh - 32px);overflow-y:auto">' +
+          '<div style="font-weight:800;font-size:17px;color:#38bdf8">🔀 工區</div>' +
+          (home ? row('🏠 自己班', esc(home), '__home', !cur) : '') +
+          list.map(x => '<div style="display:flex;gap:6px;align-items:center">' + row('🔀 ' + esc(x.name), esc(x.code), x.code, cur === x.code) + '<button data-del="' + esc(x.code) + '" class="gq-btn" style="min-width:0;padding:0 10px">🗑</button></div>').join('') +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="gq-btn primary" data-k="add" style="flex:1">＋ 加入工區</button>' + (home ? '<button class="gq-btn" data-k="share" style="flex:1">📤 分享我班給別人</button>' : '') + '</div>' +
+          '<div style="color:#94a3b8;font-size:12px;line-height:1.6">切到別的工區：看他們今天的工單和畫的圖。工單只能看（開通的人可以改）；畫圖自己畫的自己能改。你班的資料先收著，切回來原封不動。</div>' +
+          '<div style="display:flex;justify-content:flex-end"><button class="gq-btn" data-k="x">關閉</button></div></div>';
+        ov.querySelector('[data-k="x"]').onclick = () => ov.remove();
+        ov.querySelectorAll('[data-go]').forEach(b => b.onclick = async () => {
+          const k = b.dataset.go; ov.remove();
+          if (k === '__home') { if (SY.guest && SY.guest.ws) await wsLeave(); return; }
+          if (cur === k) return; const w = wsGet().find(x => x.code === k); await wsEnter(k, w && w.name);
+        });
+        ov.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { wsPut(wsGet().filter(x => x.code !== b.dataset.del)); draw(); });
+        ov.querySelector('[data-k="add"]').onclick = async () => {
+          const code = ((await gqPrompt('對方班的班代碼', '')) || '').trim().replace(/[^\w一-龥-]/g, ''); if (!code) return;
+          if (code.length < 6) { await gqAlert('班代碼至少 6 碼'); return; }
+          const name = ((await gqPrompt('幫這個工區取個名字（例如：雅潭）', '')) || '').trim() || code;
+          wsAdd(code, name); draw();
+        };
+        const sh = ov.querySelector('[data-k="share"]');
+        if (sh) sh.onclick = async () => {
+          const name = ((await gqPrompt('你班在別人清單上叫什麼（例如：雅潭）', '')) || '').trim(); if (!name) return;
+          const url = location.origin + location.pathname + '?ws=' + encodeURIComponent(home) + '&wsn=' + encodeURIComponent(name) + '&openExternalBrowser=1';
+          const txt = '🔀 巨擎導航工區「' + name + '」\n點連結加入，就能看我們今天的工單和施工圖：\n' + url;
+          try { if (navigator.share) await navigator.share({ text: txt }); else { silentCopy(txt); gqTip('已複製，貼到 LINE 群組', 2500); } } catch (e) { silentCopy(txt); gqTip('已複製，貼到 LINE 群組', 2500); }
+        };
+      };
+      document.body.appendChild(ov); draw();
+    };
+    // 點 LINE 裡的工區連結進來
+    setTimeout(async () => {
+      try {
+        const q = new URLSearchParams(location.search), code = (q.get('ws') || '').replace(/[^\w一-龥-]/g, ''), name = (q.get('wsn') || '').slice(0, 20);
+        if (!code) return;
+        history.replaceState(null, '', location.pathname);
+        if (code === (SY.guest ? SY.guest.home : SY.team)) { gqTip('這就是你自己的班', 2500); return; }
+        wsAdd(code, name || code);
+        if (await gqConfirm('已把工區「' + (name || code) + '」加進你的清單。\n現在就切過去看嗎？', { okText: '切過去', cancelText: '晚點' })) await wsEnter(code, name || code);
+      } catch (e) {}
+    }, 1800);
     window.syGuestJoin = async () => {
       if (!SY.team) { await gqAlert('要先加入自己的班'); return; }
-      if (SY.guest) { await gqAlert('已經在合作中：' + SY.guest.team); return; }
+      if (SY.guest) { await gqAlert(SY.guest.ws ? '先切回自己班，再開始合作' : '已經在合作中：' + SY.guest.team); return; }
       let code = await gqPrompt('🤝 臨時合作：輸入對方班的班代碼\n\n・只同步「今天的工單」到對方班\n・你班原本今天的工單先收起來，不會傳過去\n・畫圖、月紀錄、待辦都不會跑到對方班\n・結束合作時，今天合作的工單會併回你班（你班也留一份）', '');
       if (code === null) return; code = code.trim().replace(/[^\w一-龥-]/g, '');
       if (code.length < 6) { await gqAlert('班代碼至少 6 碼'); return; }
@@ -6033,7 +6120,7 @@
       await window.syStart(true); gqGuestBar(); gqTip('🤝 已加入 ' + code + ' 合作（今天的工單）', 3000);
     };
     window.syGuestEnd = async () => {
-      const g = SY.guest; if (!g) return;
+      const g = SY.guest; if (!g) return; if (g.ws) return wsLeave();
       if (!(await gqConfirm('結束和 ' + g.team + ' 的合作？\n今天合作的工單會併回你班（' + g.home + '），你班原本的工單也會放回來。', { okText: '結束合作' }))) return;
       const live = String(activeDate) === g.date;
       const coop = clone(live ? tasks : (monthLogs[g.date] || []));
@@ -6052,8 +6139,15 @@
       let b = document.getElementById('gq-guest-bar');
       if (!SY.guest) { if (b) b.remove(); return; }
       if (!b) { b = document.createElement('div'); b.id = 'gq-guest-bar'; b.style.cssText = 'position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 4px);transform:translateX(-50%);z-index:4000;display:flex;gap:8px;align-items:center;padding:6px 8px 6px 14px;border-radius:20px;background:#7c3aed;color:#fff;font:800 13px sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.5)'; document.body.appendChild(b); }
-      b.innerHTML = '🤝 合作中：' + String(SY.guest.team).replace(/[<>&]/g, '') + ' <button style="height:28px;padding:0 10px;border-radius:14px;border:none;background:#fff;color:#7c3aed;font:800 13px sans-serif">結束合作</button>';
-      b.querySelector('button').onclick = () => window.syGuestEnd();
+      if (SY.guest.ws) {
+        b.style.background = '#0369a1';
+        b.innerHTML = '🔀 工區：' + String(SY.guest.name || SY.guest.team).replace(/[<>&]/g, '') + (SY.adm ? '' : '（唯讀）') + ' <button style="height:28px;padding:0 10px;border-radius:14px;border:none;background:#fff;color:#0369a1;font:800 13px sans-serif">切回自己班</button>';
+        b.querySelector('button').onclick = () => wsLeave();
+      } else {
+        b.style.background = '#7c3aed';
+        b.innerHTML = '🤝 合作中：' + String(SY.guest.team).replace(/[<>&]/g, '') + ' <button style="height:28px;padding:0 10px;border-radius:14px;border:none;background:#fff;color:#7c3aed;font:800 13px sans-serif">結束合作</button>';
+        b.querySelector('button').onclick = () => window.syGuestEnd();
+      }
     }
     setTimeout(gqGuestBar, 500);
     window.syLeave = async () => { if (!(await gqConfirm('退出這個班？本機的畫會保留，但不再和別人同步。', { okText: '退出' }))) return; window.syStop(false); SY.team = ''; syPutLS('tpc_sy_team', ''); syUi(); };
@@ -6238,6 +6332,7 @@
     }
     function syTaskFlush(renum) {                                    // 本機工單 → 雲端；renum＝本機剛改過，順序變了就重新編號
       SY.ttimer = 0; if (!SY.on || !SY.fb || !SY.team || !SY.tReady) return;
+      if (SY.guest && SY.guest.ws && !SY.adm) { if (!SY.roTip || Date.now() - SY.roTip > 30000) { SY.roTip = Date.now(); try { gqTip('🔀 工區的工單只能看，你改的只留在這支手機', 2500); } catch (e) {} } return; }   // v239：在別的工區，工單只能看（開通的人才能改）
       const arr = syTaskArr(); let idAdded = false;
       arr.forEach(t => { if (!t.id) { t.id = syNewId(); idAdded = true; } });
       if (idAdded && activeDate !== SY.date) persistLogs();
