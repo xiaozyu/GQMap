@@ -507,7 +507,7 @@
           <button onclick="gqMigrateUI()" class="cad-mini-btn" style="background:#7c3aed;">🧳資料搬家</button>
           <button onclick="gqReportGuide()" class="cad-mini-btn" style="background:#ea580c;">🧩報工工具</button>
         </div>
-        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v236</div>
+        <div style="font-size:9px;color:#64748b;" id="ver-label"><span id="cad-offset-label">X:0m, Y:0m</span> · v237</div>
       </div>
       <div id="cad-status-pill">
         <span id="cad-status-text" style="display:none;">⚡ 圖資準備中...</span>
@@ -2165,7 +2165,10 @@
       const old = cadOv.items.get(id); if (old) { cadOv.px -= old.img.width * old.img.height; try { old.img.close && old.img.close(); } catch (e) {} cadOv.items.delete(id); }
       cadOv.items.set(id, { id, zone: id[0], x: parseInt(id.slice(1, 3), 10), y: parseInt(id.slice(3, 5), 10), img, cr: null, crKey: '' });
       cadOv.px += img.width * img.height; cadGridDirtyId(id);
-      while (cadOv.px > CAD_OV_PX && cadOv.items.size > 1) {   // 超過記憶體預算 → 丟最舊的
+      // v237：同時留一張 128px 的「遠景小縮圖」，永遠不丟（380 張約 15MB）→ 縮小看全區時不會開開關關、重讀
+      if (!cadOv.far) cadOv.far = new Map();
+      if (!cadOv.far.has(id)) { const fw = 128, fh = Math.max(4, Math.round(fw * img.height / img.width)); createImageBitmap(img, { resizeWidth: fw, resizeHeight: fh, resizeQuality: 'medium' }).then(b => { if (!cadOv.far.has(id)) cadOv.far.set(id, { id, zone: id[0], x: parseInt(id.slice(1, 3), 10), y: parseInt(id.slice(3, 5), 10), img: b, cr: null, crKey: '' }); }).catch(() => {}); }
+      while (cadOv.px > CAD_OV_PX && cadOv.items.size > 1) {   // 超過記憶體預算 → 丟最舊的（遠景小縮圖留著墊底）
         const k = cadOv.items.keys().next().value, it = cadOv.items.get(k); cadOv.px -= it.img.width * it.img.height;
         try { it.img.close && it.img.close(); } catch (e) {} cadOv.items.delete(k);
       }
@@ -2235,8 +2238,10 @@
       });
       sel.sort((a, b) => a.d - b.d); const ids = sel.slice(0, CAD_OV_SHOW).map(o => o.id);
       const missing = [];
+      const farOk = map.getZoom() <= 15 && cadOv.far;               // 縮很小時 128px 小縮圖就夠清楚 → 有小的就不再讀大的（不擠掉別張）
       for (const id of ids) {
         if (cadOv.items.has(id)) { const it = cadOv.items.get(id); cadOv.items.delete(id); cadOv.items.set(id, it); continue; }   // 刷新「最近使用」
+        if (farOk && cadOv.far.has(id)) continue;
         const img = await cadOvFromCache(id); if (gen !== cadOv.gen) return;
         if (img) cadOvAdd(id, img); else missing.push(id);
       }
@@ -2366,8 +2371,9 @@
       const k = 256 * Math.pow(2, c.z) / (2 * CAD_ORG), ox = c.x * 256, oy = c.y * 256, okey = cadOffset.dx + ',' + cadOffset.dy;
       const P = (q) => [((q.x + CAD_ORG) * k - ox) * dpr, ((CAD_ORG - q.y) * k - oy) * dpr];
       ctx.lineJoin = 'round'; ctx.lineCap = 'butt'; ctx.strokeStyle = '#000'; ctx.fillStyle = '#000'; ctx.globalAlpha = 0.9;
-      if (c.z < MIN_CAD_ZOOM) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; for (const it of cadOv.items.values()) cadOvPaint(ctx, it, P, W, W, okey); return; }
-      if (cadOv.items.size) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low'; for (const it of cadOv.items.values()) if (!cadVec.tiles.has(it.id)) cadOvPaint(ctx, it, P, W, W, okey); }   // 還沒解析好的先用糊的縮圖墊著
+      const far = cadOv.far || new Map();
+      if (c.z < MIN_CAD_ZOOM) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; for (const it of far.values()) if (!cadOv.items.has(it.id)) cadOvPaint(ctx, it, P, W, W, okey); for (const it of cadOv.items.values()) cadOvPaint(ctx, it, P, W, W, okey); return; }
+      if (cadOv.items.size || far.size) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low'; for (const it of far.values()) if (!cadVec.tiles.has(it.id) && !cadOv.items.has(it.id)) cadOvPaint(ctx, it, P, W, W, okey); for (const it of cadOv.items.values()) if (!cadVec.tiles.has(it.id)) cadOvPaint(ctx, it, P, W, W, okey); }   // 還沒解析好的先用糊的縮圖墊著
       for (const it of cadVec.tiles.values()) {
         if (it.crKey !== okey) { it.cr = tileCornersMerc(it.zone, it.x, it.y, true); it.crKey = okey; }
         cadVecPaintTile(ctx, it, P, W, W, 0.9 * dpr, 6 * dpr);
